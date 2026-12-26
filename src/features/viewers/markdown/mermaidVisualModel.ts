@@ -567,10 +567,10 @@ export function formatFlowchartEdgeOperator(
         op = "-.-";
         break;
       case "circle":
-        op = "-.o";
+        op = "-.-o";
         break;
       case "cross":
-        op = "-.x";
+        op = "-.-x";
         break;
       default:
         op = "-.->";

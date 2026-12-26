@@ -41,6 +41,7 @@ import {
   extractSvgGeometry,
   nearestPortSide,
   portPointOfBox,
+  shouldApplyMermaidLayout,
   type AlignKind,
   type DistributeAxis,
   type SnapGuide,
@@ -568,6 +569,8 @@ export function MermaidVisualEditor({
   const inlineInputRef = useRef<HTMLTextAreaElement>(null);
   const inlineLabelActiveRef = useRef<{ target: InlineLabelTarget; draft: string } | null>(null);
   const justCommittedInlineLabelRef = useRef(false);
+  const pendingOutsideExitRef = useRef(false);
+  const commitInlineLabelRef = useRef<() => void>(() => {});
   const clipboardRef = useRef<CopiedFlowchartClipboard | null>(null);
   const [hasCopiedNodes, setHasCopiedNodes] = useState(false);
   const expandedCloseFocusRef = useRef<HTMLDivElement>(null);
@@ -582,10 +585,16 @@ export function MermaidVisualEditor({
   }, [expanded]);
 
   useLayoutEffect(() => {
-    if (!isVisualActive || kind.mode !== "flowchart" || !mermaidSvg) return;
+    if (kind.mode !== "flowchart" || !mermaidSvg) return;
     const sync = () => {
       const svg = getActiveSvg();
-      setGeometry(svg ? extractSvgGeometry(svg, source) : null);
+      if (svg && shouldApplyMermaidLayout(source)) {
+        // Re-apply layout once mounted so real DOM getBBox() measurements govern exact node/arrowhead borders.
+        applyMermaidLayoutToSvg(svg, source);
+      }
+      if (isVisualActive) {
+        setGeometry(svg ? extractSvgGeometry(svg, source) : null);
+      }
     };
     const raf = requestAnimationFrame(sync);
     // Also run synchronously on microtask for jsdom / immediate test interactions.
@@ -770,6 +779,85 @@ export function MermaidVisualEditor({
     }
     setInlineLabel(null);
   }, [commitSource, source]);
+
+  useEffect(() => {
+    commitInlineLabelRef.current = commitInlineLabel;
+  }, [commitInlineLabel]);
+
+  // Notion/Typora/Obsidian north-star UX: clicking anywhere outside the diagram block commits any open inline label
+  // immediately and exits inline edit mode AFTER the outside click lands (avoiding height-collapse layout shifts
+  // between pointerdown and click when clicking controls or paragraphs below the diagram).
+  useEffect(() => {
+    if (!inlineEditing || expanded) {
+      pendingOutsideExitRef.current = false;
+      return;
+    }
+    let fallbackRaf = 0;
+
+    const isInsideBlock = (target: Node | null): boolean => {
+      const rootEl = expandedCloseFocusRef.current;
+      if (!target || !rootEl) return true;
+      const blockEl = rootEl.closest("[data-md-code-lang]") ?? rootEl;
+      return blockEl.contains(target);
+    };
+
+    const exitInlineEditing = () => {
+      pendingOutsideExitRef.current = false;
+      if (fallbackRaf) {
+        cancelAnimationFrame(fallbackRaf);
+        fallbackRaf = 0;
+      }
+      commitInlineLabelRef.current();
+      setShapeMenuOpen(false);
+      setShapePrompt(null);
+      setContextMenu(null);
+      setHoveredPort(null);
+      setHoveredNodeId(null);
+      setConnectPreview(null);
+      setSnapTarget(null);
+      setSelectedNodeIds([]);
+      setSelectedEdgeIndex(null);
+      setInlineEditing(false);
+    };
+
+    const onDocumentPointerDown = (ev: PointerEvent) => {
+      if (isInsideBlock(ev.target as Node | null)) {
+        pendingOutsideExitRef.current = false;
+        return;
+      }
+      // Save any open inline label right away (without collapsing the toolbar before click finishes).
+      commitInlineLabelRef.current();
+      setShapeMenuOpen(false);
+      setShapePrompt(null);
+      setContextMenu(null);
+      pendingOutsideExitRef.current = true;
+    };
+
+    const onDocumentClick = () => {
+      if (!pendingOutsideExitRef.current) return;
+      exitInlineEditing();
+    };
+
+    const onDocumentPointerUp = () => {
+      if (!pendingOutsideExitRef.current) return;
+      // Fallback for outside drags (e.g. selecting text in Markdown) where no `click` fires after `pointerup`.
+      if (fallbackRaf) cancelAnimationFrame(fallbackRaf);
+      fallbackRaf = requestAnimationFrame(() => {
+        fallbackRaf = 0;
+        if (pendingOutsideExitRef.current) exitInlineEditing();
+      });
+    };
+
+    document.addEventListener("pointerdown", onDocumentPointerDown, true);
+    document.addEventListener("click", onDocumentClick, false);
+    document.addEventListener("pointerup", onDocumentPointerUp, true);
+    return () => {
+      if (fallbackRaf) cancelAnimationFrame(fallbackRaf);
+      document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+      document.removeEventListener("click", onDocumentClick, false);
+      document.removeEventListener("pointerup", onDocumentPointerUp, true);
+    };
+  }, [expanded, inlineEditing]);
 
   const handleContainerPointerDownCapture = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -1328,7 +1416,7 @@ export function MermaidVisualEditor({
         return;
       }
 
-      // 3. Edge bend / elbow track handle drag
+      // 3. Edge bend / elbow track handle drag (defer pointer capture until >= 3px movement so dblclick edits edge label)
       const bendAttr = target.getAttribute("data-bend-edge");
       if (bendAttr !== null) {
         const edgeIndex = Number.parseInt(bendAttr, 10);
@@ -1336,7 +1424,6 @@ export function MermaidVisualEditor({
         if (!Number.isNaN(edgeIndex)) {
           e.preventDefault();
           e.stopPropagation();
-          e.currentTarget.setPointerCapture?.(e.pointerId);
           dragRef.current = {
             kind: "bendEdge",
             edgeIndex,
@@ -1512,6 +1599,10 @@ export function MermaidVisualEditor({
           x: drag.elbowAxis === "y" ? drag.anchorControl.x : pt.x,
           y: drag.elbowAxis === "x" ? drag.anchorControl.y : pt.y,
         };
+        if (!drag.moved && Math.hypot(lockedPt.x - drag.currentSvg.x, lockedPt.y - drag.currentSvg.y) < 3) return;
+        if (!drag.moved) {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        }
         drag.currentSvg = lockedPt;
         drag.moved = true;
         if (svg) {
@@ -1810,7 +1901,7 @@ export function MermaidVisualEditor({
         openInlineLabelForNode(nodeId);
         return;
       }
-      const edgeAttr = target.getAttribute("data-hit-edge");
+      const edgeAttr = target.getAttribute("data-hit-edge") ?? target.getAttribute("data-bend-edge");
       if (edgeAttr !== null) {
         const idx = Number.parseInt(edgeAttr, 10);
         if (!Number.isNaN(idx)) {
@@ -1827,12 +1918,8 @@ export function MermaidVisualEditor({
         openInlineLabelForSubgraph(sgId);
         return;
       }
-      // Ignore double-clicks on ports or edge handles so they don't accidentally spawn a node.
-      if (
-        target.hasAttribute("data-port-node") ||
-        target.hasAttribute("data-endpoint-edge") ||
-        target.hasAttribute("data-bend-edge")
-      ) {
+      // Ignore double-clicks on ports or edge endpoints so they don't accidentally spawn a node.
+      if (target.hasAttribute("data-port-node") || target.hasAttribute("data-endpoint-edge")) {
         return;
       }
       // Double-click empty canvas -> place a new node right at the click point & focus inline label.
@@ -2635,20 +2722,6 @@ export function MermaidVisualEditor({
           >
             <Icon name="fullscreen" size={12} />
           </button>
-          <button
-            type="button"
-            className={clsx(styles.toolBtn, styles.toolBtnPrimary)}
-            onClick={() => {
-              commitInlineLabel();
-              setInlineEditing(false);
-              setConnectPreview(null);
-              setSnapTarget(null);
-              setSelectedNodeIds([]);
-              setSelectedEdgeIndex(null);
-            }}
-          >
-            <span>{tx("Done")}</span>
-          </button>
         </>
       )}
     </div>
@@ -2685,6 +2758,19 @@ export function MermaidVisualEditor({
         onWheel={handleWheel}
         onDragOver={kind.mode === "flowchart" ? (e) => e.preventDefault() : undefined}
         onDrop={kind.mode === "flowchart" ? handleCanvasDrop : undefined}
+        onPointerDown={(e) => {
+          if (!isVisualActive || kind.mode !== "flowchart" || e.button !== 0 || panMode || spacePanning) return;
+          const target = e.target as HTMLElement | null;
+          if (
+            target?.closest(
+              "[data-mermaid-overlay], [data-mermaid-inline-label], [data-mermaid-shape-prompt], [data-mermaid-context-menu]",
+            )
+          ) {
+            return;
+          }
+          setSelectedNodeIds([]);
+          setSelectedEdgeIndex(null);
+        }}
         onClick={() => {
           if (editable && !inlineEditing && !expanded) {
             setInlineEditing(true);

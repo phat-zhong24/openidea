@@ -399,4 +399,40 @@ describe("mermaid.ts integration with %% openidea-layout:", () => {
     // Edge 1 is bidirectional between A (right=100, 1px -> strokeHalf=0.5, pointStart overhang=3.6 -> +4.1) and C (left=220, 1px -> -4.5)
     expect(paths[1]!.getAttribute("d")).toMatch(/^M 103\.\d 62\.\d L 216\.\d 137\.\d$/);
   });
+
+  it("measures Mermaid v12 Stadium nodes (<g class='outer-path'><path .../></g>) in detached SVGs so arrowheads never bury inside Stadium shapes", () => {
+    const svg = parseSvgEl(
+      [
+        `<svg viewBox="0 0 300 280" width="300" height="280">`,
+        `<defs>`,
+        `  <marker id="m_pointEnd" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="8" markerHeight="8"><path d="M 0 0 L 10 5 L 0 10 z"/></marker>`,
+        `</defs>`,
+        `<g class="edgePaths">`,
+        `  <path class="flowchart-link" id="L_N1_Req_0" data-id="L_N1_Req_0" marker-end="url(#m_pointEnd)" d="M 150 200 L 150 112"/>`,
+        `</g>`,
+        `<g class="nodes">`,
+        `  <g class="node default" id="flowchart-Req-0" data-id="Req" transform="translate(150, 80)">`,
+        `    <g class="basic label-container outer-path"><path d="M-47 -31.5 C-20 -31.5, 20 -31.5, 47 -31.5 C78.6 -31.5, 78.6 31.5, 47 31.5 L-47 31.5 C-78.6 31.5, -78.6 -31.5, -47 -31.5 Z"/></g>`,
+        `  </g>`,
+        `  <g class="node default" id="flowchart-N1-1" data-id="N1" transform="translate(150, 220)">`,
+        `    <rect x="-60" y="-20" width="120" height="40"/>`,
+        `  </g>`,
+        `</g>`,
+        `</svg>`,
+      ].join(""),
+    );
+    const source = [
+      "flowchart LR",
+      '  Req(["http clients<br/>mobile clients"])',
+      "  N1[Node]",
+      "  N1 ==> Req",
+      '%% openidea-layout: {"nodes":{},"pos":{"Req":[150,80],"N1":[150,220]},"edges":{"0":{"route":"elbow","fromPort":"n","toPort":"s"}}}',
+    ].join("\n");
+
+    applyMermaidLayoutToSvg(svg, source);
+
+    const d = svg.querySelector<SVGPathElement>("path.flowchart-link")!.getAttribute("d")!;
+    // Stadium bottom edge is 80 + 31.5 = 111.5; with pointEnd overhang=4 + strokeHalf=0.5 -> path ends at 116.0 (strictly outside 111.5, NOT buried at 104.5!)
+    expect(d).toMatch(/L 150\.0 116\.0$/);
+  });
 });

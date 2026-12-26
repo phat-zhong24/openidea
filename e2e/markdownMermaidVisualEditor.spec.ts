@@ -550,4 +550,96 @@ test("supports Lucidchart Quick-Add port click, drop Shape Auto-Prompt, right-cl
       return boxA && boxD ? Math.abs(boxA.y - boxD.y) : 999;
     })
     .toBeLessThanOrEqual(4);
+
+  // 5. Clicking outside the diagram in the Markdown heading auto-saves open label edits and exits inline edit mode (no Done button)
+  await expect(visual.getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
+  await overlay.locator('[data-hit-node="C"]').dblclick();
+  const exitLabel = visual.getByLabel("Diagram label");
+  await expect(exitLabel).toBeVisible();
+  await exitLabel.fill("Orders Store");
+  await page.locator("[data-markdown-rich-editor] h1").first().click();
+  await expect(visual).toHaveAttribute("data-edit-mode", "reading");
+  await expect.poll(() => readMarkdownDoc(page)).toContain("C[Orders Store]");
+});
+
+test("renders visible Thick/Dashed Arrow, Circle, and Cross markers cleanly outside Stadium nodes in real Mermaid", async ({
+  workbench: page,
+}) => {
+  const doc = [
+    "# Stadium Arrows",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    '  Req(["http clients<br/>mobile clients"])',
+    "  N1[Node]",
+    "  N1 ==> Req",
+    '%% openidea-layout: {"nodes":{},"pos":{"Req":[160,80],"N1":[160,220]},"edges":{"0":{"route":"elbow","fromPort":"n","toPort":"s"}}}',
+    "```",
+    "",
+  ].join("\n");
+
+  await openMarkdownDoc(page, doc);
+  await page.getByRole("button", { name: "Live Preview", exact: true }).click();
+
+  const visual = page.locator("[data-mermaid-visual-editor]").first();
+  await expect(visual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+
+  // Verify arrowhead endpoint sits strictly below the Stadium's bottom border (never buried inside the Stadium!)
+  const arrowCheck = await visual.locator("[data-md-mermaid-preview] svg").evaluate((svg) => {
+    const req = svg.querySelector<SVGGElement>('[data-openidea-node-id="Req"]');
+    const b = req?.getBBox();
+    const tr = req?.getAttribute("transform")?.match(/translate\(\s*([+-]?[\d.]+)[\s,]+([+-]?[\d.]+)/);
+    const reqBottom = b && tr ? Number.parseFloat(tr[2]!) + b.y + b.height : 0;
+    const path = svg.querySelector<SVGPathElement>("path.flowchart-link");
+    const nums = (path?.getAttribute("d") ?? "").match(/[+-]?(?:\d+\.?\d*|\.\d+)/g)?.map(Number) ?? [];
+    const endY = nums[nums.length - 1] ?? 0;
+    return {
+      hasMarkerEnd: Boolean(path?.getAttribute("marker-end")),
+      clearancePx: Number((endY - reqBottom).toFixed(1)),
+    };
+  });
+  expect(arrowCheck.hasMarkerEnd).toBe(true);
+  expect(arrowCheck.clearancePx).toBeGreaterThanOrEqual(4);
+
+  // Open edit mode, select the edge, and verify Dashed + Cross (-.-x) and Dashed + Circle (-.-o) render cleanly without Mermaid errors
+  await visual.hover();
+  await visual.getByRole("button", { name: "Edit", exact: true }).click();
+  const overlay = visual.locator("[data-mermaid-overlay]");
+  const reqBox = (await overlay.locator('[data-hit-node="Req"]').boundingBox())!;
+  const n1Box = (await overlay.locator('[data-hit-node="N1"]').boundingBox())!;
+  await page.mouse.click(reqBox.x + reqBox.width / 2, (reqBox.y + reqBox.height + n1Box.y) / 2);
+
+  const edgeInspector = visual.locator('[data-mermaid-inspector="edge"]');
+  await expect(edgeInspector).toBeVisible();
+  await edgeInspector.getByRole("button", { name: "Dashed", exact: true }).click();
+  await edgeInspector.getByRole("button", { name: "Cross", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain("N1 -.-x Req");
+  await expect(visual.getByRole("alert")).toHaveCount(0);
+  await expect
+    .poll(() => visual.locator("[data-md-mermaid-preview] svg path.flowchart-link").first().getAttribute("marker-end"))
+    .toContain("crossEnd");
+
+  await edgeInspector.getByRole("button", { name: "Circle", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain("N1 -.-o Req");
+  await expect(visual.getByRole("alert")).toHaveCount(0);
+  await expect
+    .poll(() => visual.locator("[data-md-mermaid-preview] svg path.flowchart-link").first().getAttribute("marker-end"))
+    .toContain("circleEnd");
+
+  // Double-clicking the middle circle handle (`data-bend-edge`) opens the line's inline label editor instead of spawning a new node
+  await overlay.locator('[data-bend-edge="0"]').dblclick();
+  const midLabel = visual.getByLabel("Diagram label");
+  await expect(midLabel).toBeVisible();
+  await midLabel.fill("REST");
+  await midLabel.press("Meta+Enter");
+  await expect.poll(() => readMarkdownDoc(page)).toContain("N1 -.-o|REST| Req");
+  await expect.poll(() => readMarkdownDoc(page)).not.toContain("New node");
+
+  // Clicking empty dot-grid canvas margin outside the centered SVG deselects the active component while staying in inline edit mode
+  await overlay.locator('[data-hit-node="N1"]').click();
+  await expect(visual.locator('[data-mermaid-inspector="node"]')).toBeVisible();
+  const vpBox = (await visual.locator("[data-mermaid-viewport]").boundingBox())!;
+  await page.mouse.click(vpBox.x + 8, vpBox.y + 8);
+  await expect(visual.locator('[data-mermaid-inspector="node"]')).toHaveCount(0);
+  await expect(visual).toHaveAttribute("data-edit-mode", "inline");
 });

@@ -791,11 +791,30 @@ describe("MermaidVisualEditor in Live Preview", () => {
       expect(text).toContain('"A":[80,80]');
     });
 
-    // 6. Expanded viewport HUD includes Zoom to fit button
+    // 6. Expanded viewport HUD includes Zoom to fit button, while inline mode has no Done button and exits cleanly on outside Markdown click
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Expand diagram" }));
     const dialog = await waitFor(() => screen.getByRole("dialog", { name: "Mermaid visual editor" }));
     const fitBtn = within(dialog).getByRole("button", { name: "Zoom to fit" });
     expect(fitBtn).toBeInTheDocument();
     fireEvent.click(fitBtn);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Mermaid visual editor" })).toBeNull());
+
+    // Edit node A inline, then click outside the diagram -> commits the label edit AND automatically exits inline edit mode
+    const inlineOverlayAfterClose = await waitFor(() => {
+      const el = rendered.container.querySelector<SVGSVGElement>("[data-mermaid-overlay]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    fireEvent.doubleClick(inlineOverlayAfterClose.querySelector<SVGRectElement>('[data-hit-node="A"]')!);
+    const outsideEditInput = await waitFor(() => screen.getByLabelText("Diagram label"));
+    fireEvent.change(outsideEditInput, { target: { value: "Web Client" } });
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+    await waitFor(() => {
+      expect(rootEl).toHaveAttribute("data-edit-mode", "reading");
+      expect(view.state.doc.toString()).toContain("A[Web Client]");
+    });
   });
 });

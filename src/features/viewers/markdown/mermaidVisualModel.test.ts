@@ -518,4 +518,15 @@ describe("connector rewiring, reversing, and rich edge layout metadata", () => {
     expect(parseMermaidLayout(reoriented).pos).toBeUndefined();
     expect(reoriented.startsWith("flowchart TD")).toBe(true);
   });
+
+  it("emits valid Mermaid v12 dashed circle (-.-o) and dashed cross (-.-x) edge operators and round-trips them", () => {
+    const base = "flowchart LR\n  A --> B";
+    const dashedCircle = setFlowchartEdgeStyle(base, 0, { lineStyle: "dashed", arrowhead: "circle" });
+    expect(dashedCircle).toContain("A -.-o B");
+    expect(parseFlowchart(dashedCircle)?.edges[0]).toMatchObject({ lineStyle: "dashed", arrowhead: "circle" });
+
+    const dashedCross = setFlowchartEdgeStyle(dashedCircle, 0, { lineStyle: "dashed", arrowhead: "cross" });
+    expect(dashedCross).toContain("A -.-x B");
+    expect(parseFlowchart(dashedCross)?.edges[0]).toMatchObject({ lineStyle: "dashed", arrowhead: "cross" });
+  });
 });

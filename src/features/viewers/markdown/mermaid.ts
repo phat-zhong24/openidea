@@ -302,6 +302,9 @@ function show(block: HTMLElement, result: Result | null, stale?: Node, source?: 
   }
   block.append(out);
   if (block.getAttribute(RENDERED_ATTR) === "ok") {
+    if (svg && source && shouldApplyMermaidLayout(source)) {
+      applyMermaidLayoutToSvg(svg, source);
+    }
     attachPanZoom(out);
     if (svg) {
       const size = svgElementSize(svg);

@@ -149,15 +149,15 @@ function measureLocalBBox(el: SVGGElement): { x: number; y: number; width: numbe
     // Detached or hidden SVG in jsdom: fall back to shape attributes.
   }
 
-  // Prefer Mermaid's outer shape element (not nested label placeholder rects).
+  // Prefer Mermaid's outer shape element (including v12 Stadium `<g class="outer-path"><path .../></g>`).
   const shapeChild =
     el.querySelector<SVGElement>(":scope > rect, :scope > polygon, :scope > circle, :scope > path") ??
     el.querySelector<SVGElement>(
-      "rect.label-container, polygon.label-container, circle, path.label-container, rect, polygon",
+      ":scope > g.outer-path path, g.label-container path, path.outer-path, rect.label-container, polygon.label-container, circle, path.label-container, rect, polygon",
     );
 
   if (shapeChild) {
-    const [sx, sy] = parseTransformTranslate(shapeChild.getAttribute("transform"));
+    const [sx, sy] = getCumulativeTranslate(shapeChild, el);
     const tag = shapeChild.localName.toLowerCase();
 
     if (tag === "rect") {
@@ -197,9 +197,31 @@ function measureLocalBBox(el: SVGGElement): { x: number; y: number; width: numbe
     }
 
     if (tag === "path") {
-      // Mermaid draws cylinders (`[(DB)]`) and stadiums as `<path transform="translate(-w/2, -h/2)" d="M0,...">`.
       const d = shapeChild.getAttribute("d") ?? "";
+      // Mermaid draws cylinders (`[(DB)]`) as `<path transform="translate(-w/2, -h/2)" d="M0,... a...">`.
       const mStart = d.match(/M\s*([+-]?[\d.]+)[\s,]+([+-]?[\d.]+)/);
+      if (mStart && (sx !== 0 || sy !== 0) && /[aA]/.test(d)) {
+        const w = Math.abs(sx) * 2;
+        const h = Math.abs(sy) * 2;
+        if (w >= 20 && h >= 16) return { x: sx, y: sy, width: w, height: h };
+      }
+      // Mermaid v12 Stadiums (`([...])`) and custom bezier/line paths use absolute M/L/C/Q/S/T coordinate pairs.
+      if (d && !/[aAhHvVmlcqst]/.test(d)) {
+        const nums = d.match(/[+-]?(?:\d+\.?\d*|\.\d+)/g)?.map(Number);
+        if (nums && nums.length >= 4) {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (let i = 0; i + 1 < nums.length; i += 2) {
+            minX = Math.min(minX, nums[i]! + sx);
+            maxX = Math.max(maxX, nums[i]! + sx);
+            minY = Math.min(minY, nums[i + 1]! + sy);
+            maxY = Math.max(maxY, nums[i + 1]! + sy);
+          }
+          if (maxX > minX && maxY > minY) return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+        }
+      }
       if (mStart && (sx !== 0 || sy !== 0)) {
         const w = Math.abs(sx) * 2;
         const h = Math.abs(sy) * 2;
@@ -338,7 +360,7 @@ function measureNodeStrokeHalf(el: SVGGElement): number {
   const shape =
     el.querySelector<SVGElement>(":scope > rect, :scope > polygon, :scope > circle, :scope > path") ??
     el.querySelector<SVGElement>(
-      "rect.label-container, polygon.label-container, circle, path.label-container, rect, polygon",
+      ":scope > g.outer-path path, g.label-container path, path.outer-path, rect.label-container, polygon.label-container, circle, path.label-container, rect, polygon",
     );
   if (!shape) return 0.5;
   const styleAttr = shape.getAttribute("style") ?? "";
