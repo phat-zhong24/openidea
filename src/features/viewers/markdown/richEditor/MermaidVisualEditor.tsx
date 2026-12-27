@@ -120,6 +120,7 @@ export interface MermaidVisualEditorProps {
   mermaidError?: string;
   editable: boolean;
   editingSource: boolean;
+  initialInlineEditing?: boolean;
   onToggleSource: () => void;
   onChangeSource: (nextSource: string) => void;
   onUndo: () => void;
@@ -1218,6 +1219,7 @@ export function MermaidVisualEditor({
   mermaidError,
   editable,
   editingSource,
+  initialInlineEditing = false,
   onToggleSource,
   onChangeSource,
   onUndo,
@@ -1235,7 +1237,7 @@ export function MermaidVisualEditor({
   );
   const customLayoutActive = useMemo(() => hasMermaidLayout(source), [source]);
 
-  const [inlineEditing, setInlineEditing] = useState(false);
+  const [inlineEditing, setInlineEditing] = useState(() => editable && initialInlineEditing);
   const [expanded, setExpanded] = useState(false);
   const [showExpandedSource, setShowExpandedSource] = useState(false);
   const [zoom, setZoom] = useState(1);

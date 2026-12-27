@@ -817,3 +817,51 @@ test("supports floating Text toolbar, Text Box (T), Left Rail flyouts, and Merma
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(dialog).toHaveCount(0);
 });
+
+test("inserts Mermaid diagrams from Insert Diagram toolbar and keeps newly typed ```mermaid fences open in source mode", async ({
+  workbench: page,
+}) => {
+  await openMarkdownDoc(page, "# Architecture\n\n");
+  await page.getByRole("button", { name: "Live Preview", exact: true }).click();
+
+  const editor = page.getByRole("textbox", { name: "Rich Markdown editor" });
+  await expect(editor).toBeVisible();
+
+  // 1. Insert Diagram dropdown -> Flowchart inserts clean GFM ```mermaid and lands directly in inline visual edit mode
+  await page.getByRole("button", { name: "Insert Diagram", exact: true }).click();
+  const menu = page.getByRole("menu", { name: "Insert Diagram" });
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem", { name: "Flowchart", exact: true }).click();
+
+  const visual = page.locator("[data-mermaid-visual-editor]").first();
+  await expect(visual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+  await expect(visual).toHaveAttribute("data-edit-mode", "inline");
+  await expect(visual.getByRole("alert")).toHaveCount(0);
+  await expect.poll(() => readMarkdownDoc(page)).toContain("```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```");
+
+  // Single Undo removes the inserted diagram cleanly
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).not.toContain("```mermaid");
+
+  // 2. Typing ```mermaid + Space creates an empty Mermaid code block that shows starter chips AND stays open while typing line-by-line
+  await editor.click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("```mermaid ");
+
+  const starterBar = page.locator("[data-mermaid-starter-bar]");
+  await expect(starterBar).toBeVisible();
+  await expect(page.getByRole("button", { name: "Hide source", exact: true })).toBeVisible();
+
+  // Typing Mermaid syntax directly inside the empty block must NOT collapse source on the first keystroke
+  await page.keyboard.type("flowchart TD");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("  X[Alpha] --> Y[Beta]");
+
+  await expect(page.getByRole("button", { name: "Hide source", exact: true })).toBeVisible();
+  await expect(starterBar).toHaveCount(0);
+  const typedVisual = page.locator("[data-mermaid-visual-editor]").first();
+  await expect(typedVisual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+  await expect(typedVisual.getByRole("alert")).toHaveCount(0);
+  await expect.poll(() => readMarkdownDoc(page)).toContain("X[Alpha] --> Y[Beta]");
+});

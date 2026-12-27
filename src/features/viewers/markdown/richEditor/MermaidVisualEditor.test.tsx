@@ -908,4 +908,53 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.click(within(nodeInspector).getByRole("menuitemradio", { name: "Document" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain('D@{ shape: doc, label: "New node" }'));
   });
+
+  it("inserts starter diagrams via the Insert Diagram toolbar dropdown (landing directly in inline edit mode) and keeps empty mermaid fences open for typing with template chips", async () => {
+    const { view, rendered } = mountDoc("# Architecture\n\nIntro paragraph.\n");
+
+    // 1. Click Insert Diagram -> Flowchart -> inserts standard ```mermaid fence and opens directly in inline visual edit mode
+    fireEvent.click(screen.getByRole("button", { name: "Insert Diagram" }));
+    const menu = await waitFor(() => screen.getByRole("menu", { name: "Insert Diagram" }));
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Flowchart" }));
+
+    await waitFor(() => {
+      expect(view.state.doc.toString()).toContain("```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```");
+    });
+    const visual = await waitFor(() => {
+      const el = rendered.container.querySelector<HTMLElement>("[data-mermaid-visual-editor]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(visual).toHaveAttribute("data-edit-mode", "inline");
+
+    // Single Undo removes the inserted diagram cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(view.state.doc.toString()).not.toContain("```mermaid"));
+  });
+
+  it("keeps newly created empty mermaid code blocks open for typing and offers starter template chips", async () => {
+    const { view, rendered } = mountDoc("\n");
+
+    fireEvent.click(screen.getByRole("button", { name: "Code block" }));
+    const langInput = await waitFor(() => screen.getByLabelText<HTMLInputElement>("Code language"));
+    fireEvent.change(langInput, { target: { value: "mermaid" } });
+
+    const starterBar = await waitFor(() => {
+      const el = rendered.container.querySelector<HTMLElement>("[data-mermaid-starter-bar]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(screen.getByRole("button", { name: "Hide source" })).toBeInTheDocument();
+
+    // Clicking a template chip fills the empty mermaid block and lands directly in visual edit mode
+    fireEvent.click(within(starterBar).getByRole("button", { name: "Sequence diagram" }));
+    await waitFor(() => expect(view.state.doc.toString()).toContain("sequenceDiagram"));
+    const seqVisual = await waitFor(() => {
+      const el = rendered.container.querySelector<HTMLElement>("[data-mermaid-visual-editor]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(seqVisual).toHaveAttribute("data-edit-mode", "inline");
+    expect(rendered.container.querySelector("[data-mermaid-starter-bar]")).toBeNull();
+  });
 });

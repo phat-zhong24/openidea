@@ -304,6 +304,52 @@ export const FLOWCHART_SHAPES: readonly FlowchartNodeShape[] = [
   ...SYMBOL_FLOWCHART_SHAPES,
 ];
 
+export interface MermaidStarterTemplate {
+  id: string;
+  label: string;
+  source: string;
+}
+
+export const MERMAID_STARTER_TEMPLATES: readonly MermaidStarterTemplate[] = [
+  {
+    id: "flowchart",
+    label: "Flowchart",
+    source: "flowchart LR\n  A[Start] --> B[End]",
+  },
+  {
+    id: "sequence",
+    label: "Sequence diagram",
+    source:
+      "sequenceDiagram\n  participant A as Client\n  participant B as Server\n  A->>B: Request\n  B-->>A: Response",
+  },
+  {
+    id: "state",
+    label: "State diagram",
+    source: "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running: Start\n  Running --> [*]",
+  },
+  {
+    id: "class",
+    label: "Class diagram",
+    source: "classDiagram\n  class Service {\n    +run()\n  }\n  class Store {\n    +save()\n  }\n  Service --> Store",
+  },
+  {
+    id: "er",
+    label: "ER diagram",
+    source: "erDiagram\n  USER ||--o{ ORDER : places",
+  },
+  {
+    id: "pie",
+    label: "Pie chart",
+    source: 'pie title Distribution\n  "Part A" : 60\n  "Part B" : 40',
+  },
+  {
+    id: "gantt",
+    label: "Gantt chart",
+    source:
+      "gantt\n  title Schedule\n  dateFormat YYYY-MM-DD\n  section Phase 1\n    Task A :a1, 2026-01-01, 5d\n    Task B :after a1, 4d",
+  },
+];
+
 const MERMAID_SHAPE_ALIASES: Record<string, FlowchartNodeShape> = {
   // Basic 9 shapes & their Mermaid v12 aliases
   rect: "rect",

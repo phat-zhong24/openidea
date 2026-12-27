@@ -29,7 +29,7 @@ import { isMdxPath } from "../../fileKinds";
 import { imageUrl } from "../../previewImages";
 import { resolveDocsRootAssetPath } from "../../previewMedia";
 import { renderMermaidSvg } from "../mermaid";
-import { clearMermaidLayout } from "../mermaidVisualModel";
+import { MERMAID_STARTER_TEMPLATES, clearMermaidLayout } from "../mermaidVisualModel";
 import { PREVIEW_SOURCE_EDIT_DELAY } from "../previewTasks";
 import { remoteImageUrl, resolveLink } from "../render";
 import { ImageResizeHandle } from "./ImageResizeHandle";
@@ -58,6 +58,19 @@ function allowedRootsFor(filePath: string): string[] {
   return roots;
 }
 
+let pendingMermaidAutoEdit = false;
+
+/** Marks the next newly mounted non-empty Mermaid block (e.g. from Insert Diagram) to land directly in visual edit mode. */
+export function markNextMermaidAutoEdit(): void {
+  pendingMermaidAutoEdit = true;
+}
+
+function consumeNextMermaidAutoEdit(): boolean {
+  if (!pendingMermaidAutoEdit) return false;
+  pendingMermaidAutoEdit = false;
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Fenced Code Block (with language input + Mermaid / Math live preview)
 // ---------------------------------------------------------------------------
@@ -71,7 +84,11 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
   const bodyText = node.textContent;
   const editable = !readOnly && editor.isEditable;
 
-  const [editingSource, setEditingSource] = useState(false);
+  // Keep freshly created empty ```mermaid / ```math blocks open in source mode so typing never collapses on keystroke 1.
+  const [editingSource, setEditingSource] = useState(() => (isMermaid || isMath) && bodyText.trim().length === 0);
+  const [autoEditVisual, setAutoEditVisual] = useState(
+    () => isMermaid && bodyText.trim().length > 0 && consumeNextMermaidAutoEdit(),
+  );
   const [mermaidEntry, setMermaidEntry] = useState<{
     key: string;
     svg?: string;
@@ -161,7 +178,14 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
             placeholder={tx("plain text")}
             aria-label={tx("Code language")}
             spellCheck={false}
-            onChange={(e) => updateAttributes({ language: e.target.value || null })}
+            onChange={(e) => {
+              const nextLang = e.target.value;
+              const nextLower = nextLang.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+              if ((nextLower === "mermaid" || nextLower === "math") && bodyText.trim().length === 0) {
+                setEditingSource(true);
+              }
+              updateAttributes({ language: nextLang || null });
+            }}
           />
           {(isMermaid || isMath) && (
             <button type="button" className={styles.nodeActionBtn} onClick={() => setEditingSource((v) => !v)}>
@@ -179,6 +203,31 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
         <NodeViewContent<"code"> as="code" />
       </pre>
 
+      {isMermaid && editable && bodyText.trim().length === 0 && (
+        <div
+          className={styles.mermaidStarterBar}
+          contentEditable={false}
+          data-md-skip-highlight=""
+          data-mermaid-starter-bar=""
+        >
+          <span className={styles.mermaidStarterLabel}>{tx("Start from a template")}</span>
+          {MERMAID_STARTER_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              className={styles.mermaidStarterChip}
+              onClick={() => {
+                setAutoEditVisual(true);
+                setEditingSource(false);
+                handleVisualSourceChange(tpl.source);
+              }}
+            >
+              {tx(tpl.label)}
+            </button>
+          ))}
+        </div>
+      )}
+
       {isMermaid && (bodyText.trim() || previewSource.trim()) && (
         <MermaidVisualEditor
           source={bodyText}
@@ -187,6 +236,7 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
           mermaidError={mermaidError}
           editable={editable}
           editingSource={editingSource}
+          initialInlineEditing={autoEditVisual}
           onToggleSource={() => setEditingSource((v) => !v)}
           onChangeSource={handleVisualSourceChange}
           onUndo={() => {

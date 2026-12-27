@@ -423,6 +423,48 @@
   display: none;
 }
 
+.mermaidStarterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.mermaidStarterLabel {
+  color: var(--fg-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  margin-right: var(--space-1);
+}
+
+.mermaidStarterChip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-editor, var(--bg-app));
+  color: var(--fg-secondary);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mermaidStarterChip:hover {
+  border-color: var(--accent);
+  background: var(--bg-toolbar-hover);
+  color: var(--fg-strong);
+}
+
+.mermaidStarterChip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
 .mermaidPreview {
   padding: 12px 14px;
   background: var(--bg-editor, var(--bg-app));
