@@ -734,17 +734,25 @@ function matchEdgeLabelsToPaths(
 export function syncMermaidNodeTextAlignment(svg: SVGSVGElement): void {
   for (const g of svg.querySelectorAll<SVGGElement>("g.node g.label")) {
     const style = g.getAttribute("style") ?? "";
-    const m = style.match(/text-align\s*:\s*(left|center|right)/i);
-    if (!m) continue;
-    const align = m[1]!.toLowerCase();
-    const div = g.querySelector<HTMLElement>("foreignObject > div");
-    if (div) {
-      div.style.display = "block";
-      div.style.width = "100%";
-      div.style.textAlign = align;
+    const alignMatch = style.match(/text-align\s*:\s*(left|center|right)/i);
+    if (alignMatch) {
+      const align = alignMatch[1]!.toLowerCase();
+      const div = g.querySelector<HTMLElement>("foreignObject > div");
+      if (div) {
+        div.style.display = "block";
+        div.style.width = "100%";
+        div.style.textAlign = align;
+      }
+      for (const child of g.querySelectorAll<HTMLElement>("foreignObject p, foreignObject .nodeLabel")) {
+        child.style.textAlign = align;
+      }
     }
-    for (const child of g.querySelectorAll<HTMLElement>("foreignObject p, foreignObject .nodeLabel")) {
-      child.style.textAlign = align;
+    const decoMatch = style.match(/text-decoration\s*:\s*([^;!]+)/i);
+    if (decoMatch) {
+      const deco = decoMatch[1]!.trim();
+      for (const child of g.querySelectorAll<HTMLElement>("foreignObject p, foreignObject .nodeLabel")) {
+        child.style.textDecoration = deco;
+      }
     }
   }
 }

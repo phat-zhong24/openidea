@@ -88,15 +88,15 @@ test("flowchart Phase 1 & Phase 2 visual editing in Live Preview and layout sync
   await labelInput.fill("Token Guard");
   await labelInput.press("Enter");
   await labelInput.type("JWT & RBAC");
-  await expect(labelInput).toHaveValue("Token Guard\nJWT & RBAC");
+  await expect(labelInput).toHaveText("Token GuardJWT & RBAC");
   await labelInput.press("Meta+Enter");
   await expect.poll(() => readMarkdownDoc(page)).toContain('Auth{"Token Guard<br/>JWT & RBAC"}');
   await expect.poll(() => readMarkdownDoc(page)).toContain("%% keep author note");
 
-  // Reopen Auth node -> <br/> restores cleanly to multi-line text, Escape cancels without mutating
+  // Reopen Auth node -> <br/> restores cleanly to rich multi-line text, Escape cancels without mutating
   await overlay.locator('[data-hit-node="Auth"]').dblclick();
   const reopenedInput = preview.getByLabel("Diagram label");
-  await expect(reopenedInput).toHaveValue("Token Guard\nJWT & RBAC");
+  await expect(reopenedInput.evaluate((el) => el.innerHTML)).resolves.toBe("Token Guard<br>JWT &amp; RBAC");
   await reopenedInput.press("Escape");
   await expect(reopenedInput).toHaveCount(0);
 
@@ -669,7 +669,7 @@ test("renders visible Thick/Dashed Arrow, Circle, and Cross markers cleanly outs
   await page.keyboard.type("Gateway");
   const typedInput = visual.getByLabel("Diagram label");
   await expect(typedInput).toBeVisible();
-  await expect(typedInput).toHaveValue("Gateway");
+  await expect(typedInput).toHaveText("Gateway");
   await expect(page.locator("[data-markdown-rich-editor] h1").first()).toHaveText("Stadium Arrows");
 });
 
@@ -720,16 +720,39 @@ test("supports floating Text toolbar, Text Box (T), Left Rail flyouts, and Merma
   await expect.poll(() => readMarkdownDoc(page)).toContain("font-size:18px");
   await expect.poll(() => readMarkdownDoc(page)).toContain("text-align:left");
 
-  // Select "World" substring and click Bold -> wraps only "World" in <b>World</b>
+  // Verify underlying SVG label is hidden during in-place editing (no doubled ghost text!)
+  await expect
+    .poll(() =>
+      visual.locator("[data-md-mermaid-preview] svg").evaluate((svg) => {
+        const g = svg.querySelector<SVGGElement>('g.node[id*="-flowchart-A-"] g.label');
+        return g?.style.visibility ?? "";
+      }),
+    )
+    .toBe("hidden");
+
+  // Select "World" substring in rich editor and click Bold -> renders real <b>World</b> live with zero raw HTML tags shown
   await labelInput.evaluate((el) => {
-    const ta = el as HTMLTextAreaElement;
-    ta.focus();
-    ta.setSelectionRange(6, 11);
+    const textNode = el.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(textNode, 6);
+    range.setEnd(textNode, 11);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
   });
   await textToolbar.getByRole("button", { name: "Bold", exact: true }).click();
-  await expect(labelInput).toHaveValue("Hello <b>World</b>");
+  await expect(labelInput).toHaveText("Hello World");
+  await expect(labelInput.locator("b")).toHaveText("World");
+  await expect(textToolbar.getByRole("button", { name: "Bold", exact: true })).toHaveAttribute("aria-pressed", "true");
   await labelInput.press("Meta+Enter");
   await expect.poll(() => readMarkdownDoc(page)).toContain('A["Hello <b>World</b>"]');
+
+  // Reopening node A still displays rich formatted bold "World" (never raw <b> tags)
+  await overlay.locator('[data-hit-node="A"]').dblclick();
+  const reopenedRich = visual.getByLabel("Diagram label");
+  await expect(reopenedRich).toHaveText("Hello World");
+  await expect(reopenedRich.locator("b")).toHaveText("World");
+  await reopenedRich.press("Escape");
 
   // Verify real Mermaid v12 rendered SVG applies text-align:left onto foreignObject > div and renders <b>World</b>
   await expect

@@ -998,38 +998,6 @@ function serializeStyleProps(style: FlowchartNodeStyle): string {
   return parts.join(",");
 }
 
-/** Wraps or unwraps a selected range in an inline label with a safe Mermaid HTML tag (`b`, `i`, `u`, `s`). */
-export function toggleInlineLabelTag(
-  text: string,
-  start: number,
-  end: number,
-  tag: "b" | "i" | "u" | "s",
-): { text: string; start: number; end: number } {
-  const open = `<${tag}>`;
-  const close = `</${tag}>`;
-  const s = Math.max(0, Math.min(start, text.length));
-  const e = Math.max(s, Math.min(end, text.length));
-  if (s === e) return { text, start: s, end: e };
-
-  const selected = text.slice(s, e);
-  // Case 1: selection already starts with `<tag>` and ends with `</tag>`
-  if (selected.startsWith(open) && selected.endsWith(close) && selected.length >= open.length + close.length) {
-    const inner = selected.slice(open.length, selected.length - close.length);
-    return { text: text.slice(0, s) + inner + text.slice(e), start: s, end: s + inner.length };
-  }
-  // Case 2: tags sit immediately outside the selection
-  if (text.slice(Math.max(0, s - open.length), s) === open && text.slice(e, e + close.length) === close) {
-    const nextStart = s - open.length;
-    return {
-      text: text.slice(0, nextStart) + selected + text.slice(e + close.length),
-      start: nextStart,
-      end: nextStart + selected.length,
-    };
-  }
-  const wrapped = `${open}${selected}${close}`;
-  return { text: text.slice(0, s) + wrapped + text.slice(e), start: s + open.length, end: e + open.length };
-}
-
 function parseLinkStyleProps(raw: string): FlowchartEdgeLinkStyle {
   const out: FlowchartEdgeLinkStyle = {};
   for (const part of raw.split(",")) {

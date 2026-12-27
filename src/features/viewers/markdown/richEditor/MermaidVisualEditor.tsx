@@ -50,6 +50,21 @@ import {
   type SvgRect,
 } from "../mermaidLayout";
 import {
+  getPlainTextSelection,
+  hasTextDecorationToken,
+  inspectRichLabelSelection,
+  parseMermaidRichRuns,
+  sanitizeMermaidInlineHtml,
+  serializeRichLabelDom,
+  setPlainTextSelection,
+  stripRichLabelTag,
+  toggleRichLabelRuns,
+  toggleTextDecorationValue,
+  type PlainTextSelection,
+  type RichLabelFlags,
+  type RichLabelTag,
+} from "../mermaidRichLabel";
+import {
   BASIC_FLOWCHART_SHAPES,
   EXTENDED_FLOWCHART_SHAPES,
   FLOWCHART_SHAPES,
@@ -84,7 +99,6 @@ import {
   setFlowchartEdgeStyle,
   setFlowchartNodeShape,
   setFlowchartNodeStyle,
-  toggleInlineLabelTag,
   wrapNodesInSubgraph,
   writeMermaidLayout,
   type EdgePortSide,
@@ -1009,6 +1023,12 @@ export function MermaidVisualEditor({
   const [hoveredSubgraphDrop, setHoveredSubgraphDrop] = useState<string | null>(null);
   const [inlineLabel, setInlineLabel] = useState<InlineLabelTarget | null>(null);
   const [inlineLabelDraft, setInlineLabelDraft] = useState("");
+  const [inlineSelectionFlags, setInlineSelectionFlags] = useState<RichLabelFlags>({
+    b: false,
+    i: false,
+    u: false,
+    s: false,
+  });
   const [shapePrompt, setShapePrompt] = useState<ShapePromptState | null>(null);
   const [activeInspectorMenu, setActiveInspectorMenu] = useState<
     "shape" | "fill" | "border" | "text" | "edgeRoute" | "edgeColor" | "edgeStyle" | "edgeArrow" | null
@@ -1033,6 +1053,8 @@ export function MermaidVisualEditor({
   const overlaySvgRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<DragSession | null>(null);
   const inlineInputRef = useRef<HTMLTextAreaElement>(null);
+  const richInputRef = useRef<HTMLDivElement>(null);
+  const lastRichSelRef = useRef<PlainTextSelection | null>(null);
   const inlineLabelActiveRef = useRef<{ target: InlineLabelTarget; draft: string } | null>(null);
   const justCommittedInlineLabelRef = useRef(false);
   const pendingOutsideExitRef = useRef(false);
@@ -1110,8 +1132,36 @@ export function MermaidVisualEditor({
     return selectedEdgeIndex < flowchart.edges.length ? selectedEdgeIndex : null;
   }, [flowchart, selectedEdgeIndex]);
 
+  const syncRichSelectionState = useCallback(() => {
+    const richEl = richInputRef.current;
+    if (!richEl || inlineLabel?.kind !== "node") return;
+    const sel = getPlainTextSelection(richEl);
+    if (!sel) return;
+    lastRichSelRef.current = sel;
+    const draft = inlineLabelActiveRef.current?.draft ?? serializeRichLabelDom(richEl);
+    setInlineSelectionFlags(inspectRichLabelSelection(draft, sel.start, sel.end));
+  }, [inlineLabel]);
+
   useEffect(() => {
-    if (!inlineLabel) return;
+    if (!inlineLabel) {
+      lastRichSelRef.current = null;
+      return;
+    }
+    if (inlineLabel.kind === "node") {
+      const richEl = richInputRef.current;
+      if (!richEl) return;
+      richEl.innerHTML = sanitizeMermaidInlineHtml(inlineLabel.initial);
+      richEl.focus({ preventScroll: true });
+      const total = parseMermaidRichRuns(inlineLabel.initial).length;
+      if (inlineLabel.selectAll === false) {
+        setPlainTextSelection(richEl, total, total);
+        lastRichSelRef.current = { start: total, end: total, total };
+      } else {
+        setPlainTextSelection(richEl, 0, total);
+        lastRichSelRef.current = { start: 0, end: total, total };
+      }
+      return;
+    }
     const input = inlineInputRef.current;
     if (!input) return;
     input.focus();
@@ -1122,6 +1172,66 @@ export function MermaidVisualEditor({
       input.select();
     }
   }, [inlineLabel]);
+
+  useEffect(() => {
+    if (inlineLabel?.kind !== "node") return;
+    const onSelectionChange = () => syncRichSelectionState();
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  }, [inlineLabel, syncRichSelectionState]);
+
+  // Hide the underlying SVG label text while editing in-place and match the live SVG font scale/color directly on the rich editor element.
+  useLayoutEffect(() => {
+    if (!inlineLabel) return;
+    const host = expanded ? expandedSvgHostRef.current : inlineSvgHostRef.current;
+    const svg = host?.querySelector<SVGSVGElement>("svg");
+    const rect = svg?.getBoundingClientRect();
+    const scale =
+      rect && rect.width > 0 && geometry && geometry.viewBox.width > 0 ? rect.width / geometry.viewBox.width : 1;
+
+    const hiddenEls: Array<{ el: SVGElement; prev: string }> = [];
+    const hideEl = (el: SVGElement | null | undefined) => {
+      if (!el) return;
+      hiddenEls.push({ el, prev: el.style.visibility });
+      el.style.visibility = "hidden";
+    };
+
+    if (inlineLabel.kind === "node") {
+      const ng = geometry?.nodes.find((n) => n.id === inlineLabel.id);
+      const editingNode = flowchart?.nodes.find((n) => n.id === inlineLabel.id);
+      const labelG = ng?.element.querySelector<SVGGElement>("g.label");
+      const richEl = richInputRef.current;
+      if (richEl) {
+        const baseFontPx = Number.parseFloat(editingNode?.style?.fontSize ?? "") || 16;
+        richEl.style.fontSize = `${Math.max(9, Number((baseFontPx * scale).toFixed(2)))}px`;
+        if (!editingNode?.style?.color) {
+          const textSample = ng?.element.querySelector<HTMLElement>("foreignObject .nodeLabel, foreignObject p");
+          const computed = textSample ? getComputedStyle(textSample).color : "";
+          if (computed) richEl.style.color = computed;
+        }
+      }
+      hideEl(labelG);
+    } else if (inlineLabel.kind === "edge" && svg) {
+      const eg = geometry?.edges.find((e) => e.index === inlineLabel.index);
+      const dataId = eg?.element.getAttribute("data-id");
+      if (dataId) {
+        for (const el of svg.querySelectorAll<SVGGElement>("g.edgeLabel")) {
+          if (el.querySelector(`[data-id="${CSS.escape(dataId)}"]`)) {
+            hideEl(el);
+          }
+        }
+      }
+    } else if (inlineLabel.kind === "subgraph") {
+      const sgg = geometry?.subgraphs.find((s) => s.id === inlineLabel.id);
+      hideEl(sgg?.element.querySelector<SVGGElement>("g.cluster-label"));
+    }
+
+    return () => {
+      for (const { el, prev } of hiddenEls) {
+        el.style.visibility = prev;
+      }
+    };
+  }, [expanded, flowchart, geometry, inlineLabel, mermaidSvg]);
 
   // Release Space-pan smoothly if Space is released anywhere or window loses focus.
   useEffect(() => {
@@ -1195,6 +1305,8 @@ export function MermaidVisualEditor({
         selectAll: opts?.selectAll,
       };
       inlineLabelActiveRef.current = { target: nextTarget, draft: initial };
+      const total = parseMermaidRichRuns(initial).length;
+      setInlineSelectionFlags(inspectRichLabelSelection(initial, opts?.selectAll === false ? total : 0, total));
       setInlineLabel(nextTarget);
       setInlineLabelDraft(initial);
     },
@@ -1253,6 +1365,7 @@ export function MermaidVisualEditor({
   const cancelInlineLabel = useCallback(() => {
     inlineLabelActiveRef.current = null;
     setInlineLabel(null);
+    setInlineSelectionFlags({ b: false, i: false, u: false, s: false });
     if (!pendingOutsideExitRef.current) focusCanvasRoot();
   }, [focusCanvasRoot]);
 
@@ -1269,6 +1382,7 @@ export function MermaidVisualEditor({
       commitSource(renameFlowchartSubgraph(source, target.id, draft));
     }
     setInlineLabel(null);
+    setInlineSelectionFlags({ b: false, i: false, u: false, s: false });
     if (!pendingOutsideExitRef.current) focusCanvasRoot();
   }, [commitSource, focusCanvasRoot, source]);
 
@@ -1374,7 +1488,10 @@ export function MermaidVisualEditor({
         justCommittedInlineLabelRef.current = Boolean(target?.closest("[data-mermaid-overlay]"));
       }
       // On macOS WebKit, clicking buttons or SVG elements does not move DOM focus off ProseMirror; keep focus inside the canvas.
-      if (isVisualActive && !target?.closest("input, textarea, select, [data-mermaid-text-toolbar]")) {
+      if (
+        isVisualActive &&
+        !target?.closest("input, textarea, select, [data-mermaid-inline-label], [data-mermaid-text-toolbar]")
+      ) {
         focusCanvasRoot();
       }
     },
@@ -2504,36 +2621,70 @@ export function MermaidVisualEditor({
   const applyTextFormatAction = (
     targetNodeIds: readonly string[],
     targetStyle: FlowchartNodeStyle | undefined,
-    tag: "b" | "i" | "u" | "s",
+    tag: RichLabelTag,
   ) => {
-    // If editing inline text with a highlighted substring, wrap/unwrap that exact substring with Mermaid HTML tags.
-    const input = inlineInputRef.current;
-    if (inlineLabel?.kind === "node" && input) {
-      const selStart = input.selectionStart ?? 0;
-      const selEnd = input.selectionEnd ?? 0;
-      if (selEnd > selStart) {
-        const res = toggleInlineLabelTag(inlineLabelDraft, selStart, selEnd, tag);
-        setInlineLabelDraft(res.text);
-        if (inlineLabelActiveRef.current) inlineLabelActiveRef.current.draft = res.text;
-        requestAnimationFrame(() => {
-          input.focus();
-          input.setSelectionRange(res.start, res.end);
-        });
+    // When editing a node in-place, apply live WYSIWYG formatting directly inside the rich editor (zero raw HTML tags shown).
+    const richEl = richInputRef.current;
+    if (inlineLabel?.kind === "node" && richEl) {
+      const currentDraft = inlineLabelActiveRef.current?.draft ?? serializeRichLabelDom(richEl);
+      const sel = getPlainTextSelection(richEl) ?? lastRichSelRef.current;
+
+      // Partial substring highlighted -> toggle inline `<b>`/`<i>`/`<u>`/`<s>` on that exact range in WYSIWYG.
+      if (sel && sel.end > sel.start && sel.end - sel.start < sel.total) {
+        const res = toggleRichLabelRuns(currentDraft, sel.start, sel.end, tag);
+        richEl.innerHTML = sanitizeMermaidInlineHtml(res.label);
+        setInlineLabelDraft(res.label);
+        if (inlineLabelActiveRef.current) inlineLabelActiveRef.current.draft = res.label;
+        richEl.focus({ preventScroll: true });
+        setPlainTextSelection(richEl, sel.start, sel.end);
+        lastRichSelRef.current = sel;
+        setInlineSelectionFlags(inspectRichLabelSelection(res.label, sel.start, sel.end));
+        return;
+      }
+
+      // All text selected or collapsed caret -> keep Mermaid source clean via whole-node `style` and strip conflicting inline tags.
+      const total = parseMermaidRichRuns(currentDraft).length;
+      const allInlineTagged = total > 0 && inspectRichLabelSelection(currentDraft, 0, total)[tag];
+      const stripped = stripRichLabelTag(currentDraft, tag);
+      if (stripped !== currentDraft) {
+        richEl.innerHTML = sanitizeMermaidInlineHtml(stripped);
+        setInlineLabelDraft(stripped);
+        if (inlineLabelActiveRef.current) inlineLabelActiveRef.current.draft = stripped;
+        richEl.focus({ preventScroll: true });
+        const restoreStart = sel ? Math.min(sel.start, total) : 0;
+        const restoreEnd = sel ? Math.min(sel.end, total) : total;
+        setPlainTextSelection(richEl, restoreStart, restoreEnd);
+        lastRichSelRef.current = { start: restoreStart, end: restoreEnd, total };
+        setInlineSelectionFlags(inspectRichLabelSelection(stripped, restoreStart, restoreEnd));
+      }
+
+      const wholeNodeActive =
+        tag === "b"
+          ? targetStyle?.fontWeight === "bold"
+          : tag === "i"
+            ? targetStyle?.fontStyle === "italic"
+            : tag === "u"
+              ? hasTextDecorationToken(targetStyle?.textDecoration, "underline")
+              : hasTextDecorationToken(targetStyle?.textDecoration, "line-through");
+
+      // If the entire text was formatted via inline `<tag>` (e.g. `<b>Auth</b>`) and whole-node style was off, stripping it already toggled it OFF.
+      if (!wholeNodeActive && allInlineTagged) {
         return;
       }
     }
-    // Otherwise toggle whole-node Mermaid style property.
+
+    // Toggle whole-node Mermaid style property (allowing underline + line-through to combine).
     if (tag === "b") {
       applyStyleToNodes(targetNodeIds, { fontWeight: targetStyle?.fontWeight === "bold" ? undefined : "bold" });
     } else if (tag === "i") {
       applyStyleToNodes(targetNodeIds, { fontStyle: targetStyle?.fontStyle === "italic" ? undefined : "italic" });
     } else if (tag === "u") {
       applyStyleToNodes(targetNodeIds, {
-        textDecoration: targetStyle?.textDecoration === "underline" ? undefined : "underline",
+        textDecoration: toggleTextDecorationValue(targetStyle?.textDecoration, "underline"),
       });
     } else {
       applyStyleToNodes(targetNodeIds, {
-        textDecoration: targetStyle?.textDecoration === "line-through" ? undefined : "line-through",
+        textDecoration: toggleTextDecorationValue(targetStyle?.textDecoration, "line-through"),
       });
     }
   };
@@ -2542,10 +2693,14 @@ export function MermaidVisualEditor({
     const activeFont = targetStyle?.fontFamily ?? "";
     const activeSize = targetStyle?.fontSize ?? "";
     const activeAlign: FlowchartTextAlign = targetStyle?.textAlign ?? "center";
-    const isBold = targetStyle?.fontWeight === "bold";
-    const isItalic = targetStyle?.fontStyle === "italic";
-    const isUnderline = targetStyle?.textDecoration === "underline";
-    const isStrike = targetStyle?.textDecoration === "line-through";
+    const editingInlineNode = inlineLabel?.kind === "node";
+    const isBold = targetStyle?.fontWeight === "bold" || (editingInlineNode && inlineSelectionFlags.b);
+    const isItalic = targetStyle?.fontStyle === "italic" || (editingInlineNode && inlineSelectionFlags.i);
+    const isUnderline =
+      hasTextDecorationToken(targetStyle?.textDecoration, "underline") || (editingInlineNode && inlineSelectionFlags.u);
+    const isStrike =
+      hasTextDecorationToken(targetStyle?.textDecoration, "line-through") ||
+      (editingInlineNode && inlineSelectionFlags.s);
 
     return (
       <>
@@ -2580,7 +2735,19 @@ export function MermaidVisualEditor({
           aria-label={tx("Font")}
           title={tx("Font")}
           value={activeFont}
-          onChange={(e) => applyStyleToNodes(targetNodeIds, { fontFamily: e.target.value || undefined })}
+          onChange={(e) => {
+            applyStyleToNodes(targetNodeIds, { fontFamily: e.target.value || undefined });
+            if (inlineLabel?.kind === "node") {
+              requestAnimationFrame(() => {
+                const el = richInputRef.current;
+                if (!el) return;
+                el.focus({ preventScroll: true });
+                if (lastRichSelRef.current) {
+                  setPlainTextSelection(el, lastRichSelRef.current.start, lastRichSelRef.current.end);
+                }
+              });
+            }
+          }}
         >
           {FONT_FAMILIES.map((f) => (
             <option key={f.id} value={f.value ?? ""}>
@@ -2594,7 +2761,19 @@ export function MermaidVisualEditor({
           aria-label={tx("Font size")}
           title={tx("Font size")}
           value={activeSize}
-          onChange={(e) => applyStyleToNodes(targetNodeIds, { fontSize: e.target.value || undefined })}
+          onChange={(e) => {
+            applyStyleToNodes(targetNodeIds, { fontSize: e.target.value || undefined });
+            if (inlineLabel?.kind === "node") {
+              requestAnimationFrame(() => {
+                const el = richInputRef.current;
+                if (!el) return;
+                el.focus({ preventScroll: true });
+                if (lastRichSelRef.current) {
+                  setPlainTextSelection(el, lastRichSelRef.current.start, lastRichSelRef.current.end);
+                }
+              });
+            }
+          }}
         >
           {FONT_SIZES.map((s) => (
             <option key={s.id} value={s.value ?? ""}>
@@ -4225,48 +4404,160 @@ export function MermaidVisualEditor({
               </div>
             )}
 
-            {/* Inline double-click multi-line label editor (Enter = newline, tap-away / Cmd+Enter / blur = commit, Esc = cancel) */}
-            {inlineLabel && (
-              <form
-                data-mermaid-inline-label=""
-                className={styles.inlineLabelForm}
-                style={{ left: `${inlineLabel.xPct}%`, top: `${inlineLabel.yPct}%` }}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  commitInlineLabel();
-                }}
-              >
-                <textarea
-                  ref={inlineInputRef}
-                  className={styles.inlineLabelInput}
-                  aria-label={tx("Diagram label")}
-                  rows={Math.max(1, Math.min(8, inlineLabelDraft.split("\n").length))}
-                  value={inlineLabelDraft}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setInlineLabelDraft(nextVal);
-                    if (inlineLabelActiveRef.current) {
-                      inlineLabelActiveRef.current.draft = nextVal;
-                    }
-                  }}
-                  onBlur={(e) => {
-                    const nextFocused = e.relatedTarget as HTMLElement | null;
-                    if (nextFocused?.closest("[data-mermaid-text-toolbar]")) return;
-                    commitInlineLabel();
-                  }}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      cancelInlineLabel();
-                    } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            {/* Inline double-click multi-line label editor:
+                - For nodes: true in-place WYSIWYG rich editor sized to the live shape (transparent, renders bold/italic/underline/strike/font/size/color/align live with zero raw tags).
+                - For edges & subgraphs: compact multi-line pill editor. */}
+            {inlineLabel &&
+              (() => {
+                if (inlineLabel.kind === "node") {
+                  const editingNode = flowchart?.nodes.find((n) => n.id === inlineLabel.id);
+                  const ng = geometry?.nodes.find((n) => n.id === inlineLabel.id);
+                  const vb = geometry?.viewBox;
+                  const cxPct =
+                    ng && vb && vb.width > 0 ? clampPct(((ng.box.cx - vb.x) / vb.width) * 100) : inlineLabel.xPct;
+                  const cyPct =
+                    ng && vb && vb.height > 0 ? clampPct(((ng.box.cy - vb.y) / vb.height) * 100) : inlineLabel.yPct;
+                  const minWidthPct = ng && vb && vb.width > 0 ? (ng.box.width / vb.width) * 100 : undefined;
+                  const minHeightPct = ng && vb && vb.height > 0 ? (ng.box.height / vb.height) * 100 : undefined;
+                  const isTextBox = editingNode?.style?.fill === "none" && editingNode?.style?.stroke === "none";
+                  const richStyle: CSSProperties = {
+                    fontFamily: editingNode?.style?.fontFamily || "var(--font-ui)",
+                    fontSize: editingNode?.style?.fontSize || undefined,
+                    fontWeight: editingNode?.style?.fontWeight || undefined,
+                    fontStyle: editingNode?.style?.fontStyle || undefined,
+                    textDecoration: editingNode?.style?.textDecoration || undefined,
+                    textAlign: editingNode?.style?.textAlign ?? "center",
+                    color: editingNode?.style?.color || undefined,
+                  };
+                  return (
+                    <div
+                      data-mermaid-inline-label=""
+                      className={clsx(
+                        styles.inlineLabelRichWrap,
+                        !ng && styles.inlineLabelRichPending,
+                        isTextBox && styles.inlineLabelRichTextBox,
+                      )}
+                      style={{
+                        left: `${cxPct}%`,
+                        top: `${cyPct}%`,
+                        ...(minWidthPct !== undefined ? { minWidth: `${minWidthPct}%` } : {}),
+                        ...(minHeightPct !== undefined ? { minHeight: `${minHeightPct}%` } : {}),
+                      }}
+                    >
+                      <div
+                        ref={richInputRef}
+                        role="textbox"
+                        aria-multiline="true"
+                        aria-label={tx("Diagram label")}
+                        contentEditable
+                        suppressContentEditableWarning
+                        spellCheck={false}
+                        className={styles.inlineLabelRich}
+                        style={richStyle}
+                        onInput={(e) => {
+                          const nextVal = serializeRichLabelDom(e.currentTarget);
+                          setInlineLabelDraft(nextVal);
+                          if (inlineLabelActiveRef.current) {
+                            inlineLabelActiveRef.current.draft = nextVal;
+                          }
+                          syncRichSelectionState();
+                        }}
+                        onKeyUp={syncRichSelectionState}
+                        onMouseUp={syncRichSelectionState}
+                        onPaste={(e) => {
+                          e.preventDefault();
+                          const plain = e.clipboardData.getData("text/plain");
+                          if (!plain) return;
+                          const sel = window.getSelection();
+                          if (sel && sel.rangeCount > 0) {
+                            const range = sel.getRangeAt(0);
+                            range.deleteContents();
+                            const textNode = document.createTextNode(plain);
+                            range.insertNode(textNode);
+                            range.setStartAfter(textNode);
+                            range.collapse(true);
+                            sel.removeAllRanges();
+                            sel.addRange(range);
+                          }
+                          const nextVal = serializeRichLabelDom(e.currentTarget);
+                          setInlineLabelDraft(nextVal);
+                          if (inlineLabelActiveRef.current) {
+                            inlineLabelActiveRef.current.draft = nextVal;
+                          }
+                          syncRichSelectionState();
+                        }}
+                        onBlur={(e) => {
+                          const nextFocused = e.relatedTarget as HTMLElement | null;
+                          if (nextFocused?.closest("[data-mermaid-text-toolbar]")) return;
+                          commitInlineLabel();
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            cancelInlineLabel();
+                            return;
+                          }
+                          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                            e.preventDefault();
+                            commitInlineLabel();
+                            return;
+                          }
+                          if ((e.metaKey || e.ctrlKey) && !e.altKey && editingNode) {
+                            const lower = e.key.toLowerCase();
+                            if (lower === "b" || lower === "i" || lower === "u") {
+                              e.preventDefault();
+                              applyTextFormatAction([editingNode.id], editingNode.style, lower);
+                            }
+                          }
+                        }}
+                      />
+                    </div>
+                  );
+                }
+
+                return (
+                  <form
+                    data-mermaid-inline-label=""
+                    className={styles.inlineLabelForm}
+                    style={{ left: `${inlineLabel.xPct}%`, top: `${inlineLabel.yPct}%` }}
+                    onSubmit={(e) => {
                       e.preventDefault();
                       commitInlineLabel();
-                    }
-                  }}
-                />
-              </form>
-            )}
+                    }}
+                  >
+                    <textarea
+                      ref={inlineInputRef}
+                      className={styles.inlineLabelInput}
+                      aria-label={tx("Diagram label")}
+                      rows={Math.max(1, Math.min(8, inlineLabelDraft.split("\n").length))}
+                      value={inlineLabelDraft}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setInlineLabelDraft(nextVal);
+                        if (inlineLabelActiveRef.current) {
+                          inlineLabelActiveRef.current.draft = nextVal;
+                        }
+                      }}
+                      onBlur={(e) => {
+                        const nextFocused = e.relatedTarget as HTMLElement | null;
+                        if (nextFocused?.closest("[data-mermaid-text-toolbar]")) return;
+                        commitInlineLabel();
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          cancelInlineLabel();
+                        } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                          e.preventDefault();
+                          commitInlineLabel();
+                        }
+                      }}
+                    />
+                  </form>
+                );
+              })()}
           </div>
         ) : (
           !mermaidError && <div className={styles.statusText}>{tx("Rendering diagram…")}</div>

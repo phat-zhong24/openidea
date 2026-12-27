@@ -32,7 +32,6 @@ import {
   setFlowchartEdgeStyle,
   setFlowchartNodeShape,
   setFlowchartNodeStyle,
-  toggleInlineLabelTag,
   wrapNodesInSubgraph,
   writeMermaidLayout,
 } from "./mermaidVisualModel";
@@ -390,12 +389,6 @@ describe("flowchart parser and surgical Phase 1 & 2 rewriter", () => {
       textDecoration: "underline",
       textAlign: "left",
     });
-
-    // Inline substring HTML tag toggle wraps and unwraps cleanly
-    const wrapped = toggleInlineLabelTag("Hello World", 6, 11, "b");
-    expect(wrapped).toEqual({ text: "Hello <b>World</b>", start: 9, end: 14 });
-    const unwrapped = toggleInlineLabelTag(wrapped.text, wrapped.start, wrapped.end, "b");
-    expect(unwrapped).toEqual({ text: "Hello World", start: 6, end: 11 });
   });
 });
 

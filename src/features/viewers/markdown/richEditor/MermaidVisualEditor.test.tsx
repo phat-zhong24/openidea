@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { _addEditor, _removeEditor, type TextEditorHandle } from "@/editor/api";
 import { useProject } from "@/platform/project";
 import { applyMermaidLayoutToSvg, shouldApplyMermaidLayout } from "../mermaidLayout";
+import { sanitizeMermaidInlineHtml, setPlainTextSelection } from "../mermaidRichLabel";
 import { useLiveMarkdown } from "../live";
 import { parseFlowchart } from "../mermaidVisualModel";
 import { MarkdownRichEditor } from "./MarkdownRichEditor";
@@ -132,6 +133,11 @@ afterEach(() => {
   useProject.setState({ settings: null });
   vi.clearAllMocks();
 });
+
+function setRichLabelText(el: HTMLElement, text: string) {
+  el.innerHTML = sanitizeMermaidInlineHtml(text);
+  fireEvent.input(el);
+}
 
 describe("MermaidVisualEditor in Live Preview", () => {
   it("starts quietly in Reading mode, never traps plain wheel scroll, and enters Inline Quick-Edit on click", async () => {
@@ -269,19 +275,18 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.click(within(nodeInspector).getByRole("button", { name: "Dashed" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("stroke-dasharray:5 5"));
 
-    // Double-click node A -> multi-line inline rename (Enter adds a newline; Cmd+Enter commits <br/>)
+    // Double-click node A -> true in-place WYSIWYG rich multi-line editor (Enter adds a newline; Cmd+Enter commits <br/>)
     fireEvent.doubleClick(overlay.querySelector('[data-hit-node="A"]')!);
-    const labelInput = await waitFor(() => screen.getByLabelText<HTMLTextAreaElement>("Diagram label"));
-    expect(labelInput.tagName).toBe("TEXTAREA");
-    fireEvent.change(labelInput, { target: { value: "Gateway\nJWT Auth" } });
-    expect(labelInput.rows).toBe(2);
+    const labelInput = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    expect(labelInput.getAttribute("contenteditable")).toBe("true");
+    setRichLabelText(labelInput, "Gateway\nJWT Auth");
     fireEvent.keyDown(labelInput, { key: "Enter", metaKey: true });
     await waitFor(() => expect(view.state.doc.toString()).toContain('A{"Gateway<br/>JWT Auth"}'));
 
-    // Reopening the inline editor converts <br/> back into editable lines
+    // Reopening the inline editor restores rich multi-line HTML (<br>) without showing raw <br/> tags
     fireEvent.doubleClick(overlay.querySelector('[data-hit-node="A"]')!);
-    const reopened = await waitFor(() => screen.getByLabelText<HTMLTextAreaElement>("Diagram label"));
-    expect(reopened.value).toBe("Gateway\nJWT Auth");
+    const reopened = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    expect(reopened.innerHTML).toBe("Gateway<br>JWT Auth");
     fireEvent.keyDown(reopened, { key: "Escape" });
     expect(screen.queryByLabelText("Diagram label")).toBeNull();
 
@@ -579,8 +584,8 @@ describe("MermaidVisualEditor in Live Preview", () => {
     // 4. Double-click node A, edit its label, then tap node B -> exits inline edit mode AND saves the new label
     const hitAAgain = overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!;
     fireEvent.doubleClick(hitAAgain, { clientX: 80, clientY: 80 });
-    const textarea = await waitFor(() => screen.getByLabelText("Diagram label"));
-    fireEvent.change(textarea, { target: { value: "Mobile\nClient" } });
+    const richEditor = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    setRichLabelText(richEditor, "Mobile\nClient");
 
     const hitB = overlay.querySelector<SVGRectElement>('[data-hit-node="B"]')!;
     fireEvent.pointerDown(hitB, { button: 0, clientX: 220, clientY: 80 });
@@ -593,8 +598,8 @@ describe("MermaidVisualEditor in Live Preview", () => {
 
     // 5. Double-click node B, edit its label, then tap empty canvas area -> exits inline edit mode AND saves
     fireEvent.doubleClick(overlay.querySelector<SVGRectElement>('[data-hit-node="B"]')!, { clientX: 220, clientY: 80 });
-    const textarea2 = await waitFor(() => screen.getByLabelText("Diagram label"));
-    fireEvent.change(textarea2, { target: { value: "Edge API" } });
+    const richEditor2 = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    setRichLabelText(richEditor2, "Edge API");
     fireEvent.pointerDown(overlay, { button: 0, clientX: 10, clientY: 10 });
     fireEvent.pointerUp(overlay, { button: 0, clientX: 10, clientY: 10 });
 
@@ -624,9 +629,9 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.pointerDown(hitA, { button: 0, clientX: 80, clientY: 80 });
     fireEvent.pointerUp(hitA, { button: 0, clientX: 80, clientY: 80 });
     fireEvent.keyDown(rootEl, { key: "G" });
-    const typeInput = await waitFor(() => screen.getByLabelText("Diagram label"));
-    expect(typeInput).toHaveValue("G");
-    fireEvent.change(typeInput, { target: { value: "Gateway" } });
+    const typeInput = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    expect(typeInput).toHaveTextContent("G");
+    setRichLabelText(typeInput, "Gateway");
     fireEvent.keyDown(typeInput, { key: "Enter", metaKey: true });
     await waitFor(() => expect(view.state.doc.toString()).toContain("A[Gateway]"));
 
@@ -644,8 +649,8 @@ describe("MermaidVisualEditor in Live Preview", () => {
       expect(view.state.doc.toString()).toContain("D[New node]");
       expect(view.state.doc.toString()).toContain("A --> D");
     });
-    const quickInput = await waitFor(() => screen.getByLabelText("Diagram label"));
-    fireEvent.change(quickInput, { target: { value: "Audit" } });
+    const quickInput = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    setRichLabelText(quickInput, "Audit");
     fireEvent.keyDown(quickInput, { key: "Enter", metaKey: true });
     await waitFor(() => {
       expect(view.state.doc.toString()).toContain("D[Audit]");
@@ -736,8 +741,8 @@ describe("MermaidVisualEditor in Live Preview", () => {
 
     // 1. Double-click empty canvas -> places node C right at (360, 140), pins A & B, and auto-focuses inline label editor
     fireEvent.doubleClick(overlay, { clientX: 360, clientY: 140 });
-    const inlineInput = await waitFor(() => screen.getByLabelText("Diagram label"));
-    fireEvent.change(inlineInput, { target: { value: "Worker" } });
+    const inlineInput = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    setRichLabelText(inlineInput, "Worker");
     fireEvent.keyDown(inlineInput, { key: "Enter", metaKey: true });
     await waitFor(() => {
       const text = view.state.doc.toString();
@@ -818,8 +823,8 @@ describe("MermaidVisualEditor in Live Preview", () => {
       return el!;
     });
     fireEvent.doubleClick(inlineOverlayAfterClose.querySelector<SVGRectElement>('[data-hit-node="A"]')!);
-    const outsideEditInput = await waitFor(() => screen.getByLabelText("Diagram label"));
-    fireEvent.change(outsideEditInput, { target: { value: "Web Client" } });
+    const outsideEditInput = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    setRichLabelText(outsideEditInput, "Web Client");
     fireEvent.pointerDown(document.body);
     fireEvent.click(document.body);
     await waitFor(() => {
@@ -852,9 +857,9 @@ describe("MermaidVisualEditor in Live Preview", () => {
     // Close the auto-opened inline editor on C
     fireEvent.keyDown(await waitFor(() => screen.getByLabelText("Diagram label")), { key: "Escape" });
 
-    // 2. Double-click node A -> floating Text formatting toolbar appears automatically
+    // 2. Double-click node A -> floating Text formatting toolbar appears automatically & rich in-place editor renders live formatting (no raw HTML tags)
     fireEvent.doubleClick(overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!);
-    const labelInput = await waitFor(() => screen.getByLabelText<HTMLTextAreaElement>("Diagram label"));
+    const labelInput = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
     const textBar = await waitFor(() => rendered.container.querySelector<HTMLElement>("[data-mermaid-text-toolbar]")!);
     expect(textBar).toBeInTheDocument();
 
@@ -871,12 +876,21 @@ describe("MermaidVisualEditor in Live Preview", () => {
       expect(text).toContain("color:#be123c");
     });
 
-    // Select substring "World" in textarea and click Bold -> wraps only "World" in <b>World</b>
-    labelInput.setSelectionRange(6, 11);
+    // Select substring "World" in rich editor and click Bold -> renders real <b>World</b> element (never literal "<b>" text)
+    setPlainTextSelection(labelInput, 6, 11);
     fireEvent.click(within(textBar).getByRole("button", { name: "Bold" }));
-    expect(labelInput.value).toBe("Hello <b>World</b>");
+    expect(labelInput.textContent).toBe("Hello World");
+    expect(labelInput.querySelector("b")?.textContent).toBe("World");
+    expect(within(textBar).getByRole("button", { name: "Bold" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.keyDown(labelInput, { key: "Enter", metaKey: true });
     await waitFor(() => expect(view.state.doc.toString()).toContain('A["Hello <b>World</b>"]'));
+
+    // Reopening node A displays rich bold "World" with zero raw HTML tags visible
+    fireEvent.doubleClick(overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!);
+    const reopenedRich = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    expect(reopenedRich.textContent).toBe("Hello World");
+    expect(reopenedRich.querySelector("b")?.textContent).toBe("World");
+    fireEvent.keyDown(reopenedRich, { key: "Escape" });
 
     // 3. Open Expanded Focus Canvas -> Left Rail Shapes flyout has Standard / Flowchart / System sections -> insert Cloud (`@{ shape: cloud }`)
     fireEvent.click(screen.getByRole("button", { name: "Expand diagram" }));

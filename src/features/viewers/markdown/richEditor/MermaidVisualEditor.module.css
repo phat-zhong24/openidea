@@ -538,6 +538,53 @@
   outline: none;
 }
 
+/* True in-place WYSIWYG rich editor sized directly over the live SVG node shape */
+.inlineLabelRichWrap {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-radius: var(--radius-small);
+  background: transparent;
+  transform: translate(-50%, -50%);
+}
+
+.inlineLabelRichPending {
+  min-width: 110px;
+  min-height: 36px;
+  border: 1px solid var(--accent);
+  background: var(--bg-popup);
+  box-shadow: var(--shadow-popup, 0 4px 12px color-mix(in srgb, var(--fg-strong) 14%, transparent));
+}
+
+.inlineLabelRichTextBox {
+  outline: 1px dashed var(--accent);
+  outline-offset: 2px;
+}
+
+.inlineLabelRich {
+  width: 100%;
+  min-width: 48px;
+  padding: 4px 12px;
+  box-sizing: border-box;
+  background: transparent;
+  color: var(--fg-strong);
+  font-family: var(--font-ui);
+  line-height: 1.5;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
+  caret-color: var(--accent);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.inlineLabelRich:focus {
+  outline: none;
+}
+
 /* Contextual floating inspector (Node / Edge properties) */
 .inspector {
   display: flex;
