@@ -44,11 +44,19 @@ export type BasicFlowchartNodeShape =
 export type ExtendedFlowchartNodeShape =
   | "doc"
   | "docs"
+  | "lin-doc"
+  | "tag-doc"
+  | "st-rect"
+  | "lin-rect"
+  | "div-rect"
+  | "tag-rect"
   | "sl-rect"
   | "h-cyl"
   | "win-pane"
   | "flag"
+  | "lean-l"
   | "trap-t"
+  | "trap-b"
   | "delay"
   | "bow-rect"
   | "tri"
@@ -56,14 +64,32 @@ export type ExtendedFlowchartNodeShape =
   | "cross-circ"
   | "curv-trap"
   | "notch-rect"
-  | "brace";
+  | "notch-pent"
+  | "hourglass"
+  | "fork"
+  | "odd"
+  | "brace"
+  | "brace-r"
+  | "braces";
 
-export type SystemFlowchartNodeShape = "cloud" | "person" | "folder" | "browser" | "console" | "bolt";
+export type SystemFlowchartNodeShape =
+  | "cloud"
+  | "person"
+  | "folder"
+  | "browser"
+  | "console"
+  | "bolt"
+  | "bucket"
+  | "datastore"
+  | "lin-cyl";
+
+export type SymbolFlowchartNodeShape = "sm-circ" | "fr-circ" | "dbl-circ" | "f-circ" | "bang";
 
 export type FlowchartNodeShape =
   | BasicFlowchartNodeShape
   | ExtendedFlowchartNodeShape
   | SystemFlowchartNodeShape
+  | SymbolFlowchartNodeShape
   | "text";
 
 export type FlowchartEdgeLineStyle = "solid" | "dashed" | "thick" | "invisible";
@@ -189,17 +215,22 @@ const SHAPE_DELIMITERS: Record<BasicFlowchartNodeShape, [string, string]> = {
   parallelogram: ["[/", "/]"],
 };
 
-/** Ordered longest-first so two-character delimiters match before single-character ones. */
-const SHAPE_MATCH_ORDER: ReadonlyArray<{ shape: BasicFlowchartNodeShape; open: string; close: string }> = [
+/** Ordered longest-first so three- and two-character delimiters match before single-character ones. */
+const SHAPE_MATCH_ORDER: ReadonlyArray<{ shape: FlowchartNodeShape; open: string; close: string }> = [
+  { shape: "dbl-circ", open: "(((", close: ")))" },
   { shape: "stadium", open: "([", close: "])" },
   { shape: "cylinder", open: "[(", close: ")]" },
   { shape: "hexagon", open: "{{", close: "}}" },
   { shape: "circle", open: "((", close: "))" },
   { shape: "subroutine", open: "[[", close: "]]" },
+  { shape: "trap-b", open: "[/", close: "\\]" },
+  { shape: "trap-t", open: "[\\", close: "/]" },
+  { shape: "lean-l", open: "[\\", close: "\\]" },
   { shape: "parallelogram", open: "[/", close: "/]" },
   { shape: "rect", open: "[", close: "]" },
   { shape: "rounded", open: "(", close: ")" },
   { shape: "diamond", open: "{", close: "}" },
+  { shape: "odd", open: ">", close: "]" },
 ];
 
 export const BASIC_FLOWCHART_SHAPES: readonly BasicFlowchartNodeShape[] = [
@@ -217,11 +248,19 @@ export const BASIC_FLOWCHART_SHAPES: readonly BasicFlowchartNodeShape[] = [
 export const EXTENDED_FLOWCHART_SHAPES: readonly ExtendedFlowchartNodeShape[] = [
   "doc",
   "docs",
+  "lin-doc",
+  "tag-doc",
+  "st-rect",
+  "lin-rect",
+  "div-rect",
+  "tag-rect",
   "sl-rect",
   "h-cyl",
   "win-pane",
   "flag",
+  "lean-l",
   "trap-t",
+  "trap-b",
   "delay",
   "bow-rect",
   "tri",
@@ -229,7 +268,13 @@ export const EXTENDED_FLOWCHART_SHAPES: readonly ExtendedFlowchartNodeShape[] = 
   "cross-circ",
   "curv-trap",
   "notch-rect",
+  "notch-pent",
+  "hourglass",
+  "fork",
+  "odd",
   "brace",
+  "brace-r",
+  "braces",
 ];
 
 export const SYSTEM_FLOWCHART_SHAPES: readonly SystemFlowchartNodeShape[] = [
@@ -239,12 +284,24 @@ export const SYSTEM_FLOWCHART_SHAPES: readonly SystemFlowchartNodeShape[] = [
   "browser",
   "console",
   "bolt",
+  "bucket",
+  "datastore",
+  "lin-cyl",
+];
+
+export const SYMBOL_FLOWCHART_SHAPES: readonly SymbolFlowchartNodeShape[] = [
+  "sm-circ",
+  "fr-circ",
+  "dbl-circ",
+  "f-circ",
+  "bang",
 ];
 
 export const FLOWCHART_SHAPES: readonly FlowchartNodeShape[] = [
   ...BASIC_FLOWCHART_SHAPES,
   ...EXTENDED_FLOWCHART_SHAPES,
   ...SYSTEM_FLOWCHART_SHAPES,
+  ...SYMBOL_FLOWCHART_SHAPES,
 ];
 
 const MERMAID_SHAPE_ALIASES: Record<string, FlowchartNodeShape> = {
@@ -286,6 +343,27 @@ const MERMAID_SHAPE_ALIASES: Record<string, FlowchartNodeShape> = {
   documents: "docs",
   "st-doc": "docs",
   "stacked-document": "docs",
+  "lin-doc": "lin-doc",
+  "lined-document": "lin-doc",
+  "tag-doc": "tag-doc",
+  "tagged-document": "tag-doc",
+  "st-rect": "st-rect",
+  procs: "st-rect",
+  processes: "st-rect",
+  "stacked-rectangle": "st-rect",
+  "lin-rect": "lin-rect",
+  "lined-rectangle": "lin-rect",
+  "lined-process": "lin-rect",
+  "lin-proc": "lin-rect",
+  "shaded-process": "lin-rect",
+  "div-rect": "div-rect",
+  "div-proc": "div-rect",
+  "divided-rectangle": "div-rect",
+  "divided-process": "div-rect",
+  "tag-rect": "tag-rect",
+  "tagged-rectangle": "tag-rect",
+  "tag-proc": "tag-rect",
+  "tagged-process": "tag-rect",
   "sl-rect": "sl-rect",
   "manual-input": "sl-rect",
   "sloped-rectangle": "sl-rect",
@@ -297,10 +375,18 @@ const MERMAID_SHAPE_ALIASES: Record<string, FlowchartNodeShape> = {
   "window-pane": "win-pane",
   flag: "flag",
   "paper-tape": "flag",
+  "lean-l": "lean-l",
+  "lean-left": "lean-l",
+  "out-in": "lean-l",
+  lean_left: "lean-l",
   "trap-t": "trap-t",
   manual: "trap-t",
   "trapezoid-top": "trap-t",
   "inv-trapezoid": "trap-t",
+  "trap-b": "trap-b",
+  priority: "trap-b",
+  "trapezoid-bottom": "trap-b",
+  trapezoid: "trap-b",
   delay: "delay",
   "half-rounded-rectangle": "delay",
   "bow-rect": "bow-rect",
@@ -321,10 +407,20 @@ const MERMAID_SHAPE_ALIASES: Record<string, FlowchartNodeShape> = {
   "notch-rect": "notch-rect",
   card: "notch-rect",
   "notched-rectangle": "notch-rect",
+  "notch-pent": "notch-pent",
+  "loop-limit": "notch-pent",
+  "notched-pentagon": "notch-pent",
+  hourglass: "hourglass",
+  collate: "hourglass",
+  fork: "fork",
+  join: "fork",
+  odd: "odd",
   brace: "brace",
   comment: "brace",
   "brace-l": "brace",
-  // System & architecture shapes
+  "brace-r": "brace-r",
+  braces: "braces",
+  // System & storage shapes
   cloud: "cloud",
   person: "person",
   folder: "folder",
@@ -334,6 +430,26 @@ const MERMAID_SHAPE_ALIASES: Record<string, FlowchartNodeShape> = {
   bolt: "bolt",
   "com-link": "bolt",
   "lightning-bolt": "bolt",
+  bucket: "bucket",
+  datastore: "datastore",
+  "data-store": "datastore",
+  "lin-cyl": "lin-cyl",
+  disk: "lin-cyl",
+  "lined-cylinder": "lin-cyl",
+  // State & symbol shapes
+  "sm-circ": "sm-circ",
+  start: "sm-circ",
+  "small-circle": "sm-circ",
+  "fr-circ": "fr-circ",
+  stop: "fr-circ",
+  "framed-circle": "fr-circ",
+  "dbl-circ": "dbl-circ",
+  "double-circle": "dbl-circ",
+  doublecircle: "dbl-circ",
+  "f-circ": "f-circ",
+  junction: "f-circ",
+  "filled-circle": "f-circ",
+  bang: "bang",
   // Native text block
   text: "text",
 };

@@ -635,7 +635,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 8px;
-  max-height: 320px;
+  max-height: min(360px, 60vh);
   overflow-y: auto;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
@@ -661,7 +661,7 @@
 
 .shapeGrid {
   display: grid;
-  grid-template-columns: repeat(6, 30px);
+  grid-template-columns: repeat(7, 30px);
   gap: 4px;
 }
 

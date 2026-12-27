@@ -344,22 +344,51 @@ describe("flowchart parser and surgical Phase 1 & 2 rewriter", () => {
     expect(parseFlowchart(src)!.subgraphs.find((s) => s.id === "sg2")!.nodeIds).toEqual(["C"]);
   });
 
-  it("parses, formats, renames, and converts Mermaid v12 @{ shape: ... } shapes and text styling properties", () => {
+  it("parses, formats, renames, and converts all 52 Mermaid v12 shapes, classic delimiters, unknown rawShapes, and text styles", () => {
+    // Round-trip all 52 graphic shapes in FLOWCHART_SHAPES (+ text = all 53 built-in Mermaid v12 shapes)
+    expect(FLOWCHART_SHAPES).toHaveLength(52);
+    let allSrc = "flowchart LR";
+    for (const shape of FLOWCHART_SHAPES) {
+      allSrc = addFlowchartNode(allSrc, { label: `Shape ${shape}`, shape }).source;
+    }
+    const allParsed = parseFlowchart(allSrc)!;
+    expect(allParsed.nodes).toHaveLength(52);
+    expect(allParsed.nodes.map((n) => n.shape)).toEqual([...FLOWCHART_SHAPES]);
+
+    // Classic delimiters for double circle, lean-left, trapezoids, and asymmetric flag parse cleanly
+    const classic = parseFlowchart(
+      [
+        "flowchart LR",
+        "  S(((Stop))) --> L[\\Out\\]",
+        "  L --> TB[/Priority\\]",
+        "  TB --> TT[\\Manual/]",
+        "  TT --> F>Flag]",
+      ].join("\n"),
+    )!;
+    expect(classic.nodes.map((n) => [n.id, n.shape, n.label])).toEqual([
+      ["S", "dbl-circ", "Stop"],
+      ["L", "lean-l", "Out"],
+      ["TB", "trap-b", "Priority"],
+      ["TT", "trap-t", "Manual"],
+      ["F", "odd", "Flag"],
+    ]);
+
     let src = [
       "flowchart LR",
       '  A@{ shape: cloud, label: "AWS: prod, us-east" } --> B@{ shape: document, label: "API Spec" }',
-      '  C@{ shape: hourglass, label: "Collate" }',
+      '  C@{ shape: hourglass, label: "Collate" } --> D@{ shape: future-widget, label: "Custom" }',
     ].join("\n");
 
     const model = parseFlowchart(src)!;
-    expect(model.nodes).toHaveLength(3);
+    expect(model.nodes).toHaveLength(4);
     expect(model.nodes[0]).toMatchObject({ id: "A", shape: "cloud", label: "AWS: prod, us-east" });
     expect(model.nodes[1]).toMatchObject({ id: "B", shape: "doc", label: "API Spec" });
-    // Unrecognized Mermaid v12 shapes preserve rawShape on label rename
-    expect(model.nodes[2]).toMatchObject({ id: "C", rawShape: "hourglass", label: "Collate" });
+    expect(model.nodes[2]).toMatchObject({ id: "C", shape: "hourglass", label: "Collate" });
+    // Future / unrecognized Mermaid shapes preserve rawShape on label rename
+    expect(model.nodes[3]).toMatchObject({ id: "D", rawShape: "future-widget", label: "Custom" });
 
-    src = renameFlowchartNode(src, "C", "Merge batch");
-    expect(src).toContain('C@{ shape: hourglass, label: "Merge batch" }');
+    src = renameFlowchartNode(src, "D", "Renamed widget");
+    expect(src).toContain('D@{ shape: future-widget, label: "Renamed widget" }');
 
     // Converting an extended shape back to a classic shape emits classic Mermaid brackets
     src = setFlowchartNodeShape(src, "B", "diamond");

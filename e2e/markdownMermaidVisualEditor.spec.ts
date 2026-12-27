@@ -778,11 +778,21 @@ test("supports floating Text toolbar, Text Box (T), Left Rail flyouts, and Merma
   await expect.poll(() => readMarkdownDoc(page)).toContain('D@{ shape: cloud, label: "New node" }');
   await expect(dialog.getByRole("alert")).toHaveCount(0);
 
-  // Convert Cloud node D to Document via grouped Change shape dropdown
+  // Convert Cloud node D to Document and then Bucket & Bang (remaining Mermaid v12 built-in shapes) via grouped Change shape dropdown
   const nodeInspector = dialog.getByRole("region", { name: "Node properties" });
   await nodeInspector.getByRole("button", { name: "Change shape", exact: true }).click();
   await nodeInspector.getByRole("menuitemradio", { name: "Document", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain('D@{ shape: doc, label: "New node" }');
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+
+  await nodeInspector.getByRole("button", { name: "Change shape", exact: true }).click();
+  await nodeInspector.getByRole("menuitemradio", { name: "Bucket", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain('D@{ shape: bucket, label: "New node" }');
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+
+  await nodeInspector.getByRole("button", { name: "Change shape", exact: true }).click();
+  await nodeInspector.getByRole("menuitemradio", { name: "Bang", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain('D@{ shape: bang, label: "New node" }');
   await expect(dialog.getByRole("alert")).toHaveCount(0);
 
   // Left Rail Line flyout switches default route

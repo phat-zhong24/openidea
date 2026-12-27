@@ -68,6 +68,7 @@ import {
   BASIC_FLOWCHART_SHAPES,
   EXTENDED_FLOWCHART_SHAPES,
   FLOWCHART_SHAPES,
+  SYMBOL_FLOWCHART_SHAPES,
   SYSTEM_FLOWCHART_SHAPES,
   addFlowchartEdge,
   addFlowchartNode,
@@ -391,6 +392,7 @@ const SHAPE_GROUPS: readonly { label: string; shapes: readonly FlowchartNodeShap
   { label: "Standard", shapes: BASIC_FLOWCHART_SHAPES },
   { label: "Flowchart", shapes: EXTENDED_FLOWCHART_SHAPES },
   { label: "System", shapes: SYSTEM_FLOWCHART_SHAPES },
+  { label: "Symbols", shapes: SYMBOL_FLOWCHART_SHAPES },
 ];
 
 const SHAPE_LABELS: Record<FlowchartNodeShape, string> = {
@@ -405,11 +407,19 @@ const SHAPE_LABELS: Record<FlowchartNodeShape, string> = {
   parallelogram: "Parallelogram",
   doc: "Document",
   docs: "Multi-document",
+  "lin-doc": "Lined document",
+  "tag-doc": "Tagged document",
+  "st-rect": "Multi-process",
+  "lin-rect": "Lined process",
+  "div-rect": "Divided process",
+  "tag-rect": "Tagged process",
   "sl-rect": "Manual input",
   "h-cyl": "Horizontal cylinder",
   "win-pane": "Internal storage",
   flag: "Paper tape",
+  "lean-l": "Parallelogram left",
   "trap-t": "Manual operation",
+  "trap-b": "Trapezoid bottom",
   delay: "Delay",
   "bow-rect": "Stored data",
   tri: "Extract",
@@ -417,13 +427,27 @@ const SHAPE_LABELS: Record<FlowchartNodeShape, string> = {
   "cross-circ": "Summing junction",
   "curv-trap": "Display",
   "notch-rect": "Card",
+  "notch-pent": "Loop limit",
+  hourglass: "Hourglass",
+  fork: "Fork / Join",
+  odd: "Asymmetric flag",
   brace: "Comment brace",
+  "brace-r": "Comment right",
+  braces: "Comment braces",
   cloud: "Cloud",
   person: "Person",
   folder: "Folder",
   browser: "Browser",
   console: "Terminal",
   bolt: "Lightning bolt",
+  bucket: "Bucket",
+  datastore: "Data store",
+  "lin-cyl": "Disk storage",
+  "sm-circ": "Start circle",
+  "fr-circ": "Stop circle",
+  "dbl-circ": "Double circle",
+  "f-circ": "Junction",
+  bang: "Bang",
   text: "Text block",
 };
 
@@ -685,6 +709,200 @@ function ShapeGlyph({ shape }: { shape: FlowchartNodeShape }) {
             fill="none"
             stroke="currentColor"
             strokeWidth="1.25"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "lin-doc":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path d="M2 1.5 H14 V9.2 Q11 11.5 8 9.5 Q5 7.5 2 9.5 Z" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <line x1="4.5" y1="1.5" x2="4.5" y2="9.1" stroke="currentColor" strokeWidth="1.15" />
+        </svg>
+      );
+    case "tag-doc":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path d="M2 1.5 H14 V9.2 Q11 11.5 8 9.5 Q5 7.5 2 9.5 Z" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M10.5 1.5 L14 5" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      );
+    case "st-rect":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path d="M4 1.5 H14.5 V8" fill="none" stroke="currentColor" strokeWidth="1.15" />
+          <rect x="1.5" y="3.5" width="11" height="7" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        </svg>
+      );
+    case "lin-rect":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="13" height="9" fill="none" stroke="currentColor" strokeWidth="1.35" />
+          <line x1="4.5" y1="1.5" x2="4.5" y2="10.5" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      );
+    case "div-rect":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="13" height="9" fill="none" stroke="currentColor" strokeWidth="1.35" />
+          <line x1="1.5" y1="4.2" x2="14.5" y2="4.2" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      );
+    case "tag-rect":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="13" height="9" fill="none" stroke="currentColor" strokeWidth="1.35" />
+          <path d="M10.5 10.5 L14.5 6.8" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      );
+    case "lean-l":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon points="1,1.5 12.5,1.5 15,10.5 3.5,10.5" fill="none" stroke="currentColor" strokeWidth="1.35" />
+        </svg>
+      );
+    case "trap-b":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon points="4,1.5 12,1.5 14.5,10.5 1.5,10.5" fill="none" stroke="currentColor" strokeWidth="1.35" />
+        </svg>
+      );
+    case "notch-pent":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon
+            points="4.5,1.5 11.5,1.5 14.5,4.5 14.5,10.5 1.5,10.5 1.5,4.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.35"
+          />
+        </svg>
+      );
+    case "hourglass":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon
+            points="3,1.5 13,1.5 8,6 13,10.5 3,10.5 8,6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "fork":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <rect x="1.5" y="4.5" width="13" height="3" rx="0.8" fill="currentColor" />
+        </svg>
+      );
+    case "odd":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon
+            points="1.5,1.5 14.5,1.5 14.5,10.5 1.5,10.5 4.5,6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.35"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "brace-r":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path
+            d="M10 1.5 C11.8 1.5 11.8 3.2 11.8 4.5 C11.8 5.4 12.6 6 13.5 6 C12.6 6 11.8 6.6 11.8 7.5 C11.8 8.8 11.8 10.5 10 10.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+          />
+          <line x1="2.5" y1="4.5" x2="8.5" y2="4.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          <line x1="4" y1="7.5" x2="8.5" y2="7.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+        </svg>
+      );
+    case "braces":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path
+            d="M5 1.5 C3.5 1.5 3.5 3.2 3.5 4.5 C3.5 5.4 2.7 6 2 6 C2.7 6 3.5 6.6 3.5 7.5 C3.5 8.8 3.5 10.5 5 10.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+          />
+          <path
+            d="M11 1.5 C12.5 1.5 12.5 3.2 12.5 4.5 C12.5 5.4 13.3 6 14 6 C13.3 6 12.5 6.6 12.5 7.5 C12.5 8.8 12.5 10.5 11 10.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+          />
+          <line x1="6" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+        </svg>
+      );
+    case "bucket":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <ellipse cx="8" cy="2.6" rx="5.5" ry="1.6" fill="none" stroke="currentColor" strokeWidth="1.25" />
+          <path
+            d="M2.5 2.6 L4.2 10.2 C4.5 10.8 6 11.2 8 11.2 C10 11.2 11.5 10.8 11.8 10.2 L13.5 2.6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+          />
+        </svg>
+      );
+    case "datastore":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <line x1="1.5" y1="2.2" x2="14.5" y2="2.2" stroke="currentColor" strokeWidth="1.4" />
+          <line x1="1.5" y1="9.8" x2="14.5" y2="9.8" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "lin-cyl":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <ellipse cx="8" cy="2.8" rx="6" ry="1.8" fill="none" stroke="currentColor" strokeWidth="1.25" />
+          <path d="M2 2.8v6.2c0 1 2.7 1.8 6 1.8s6-.8 6-1.8V2.8" fill="none" stroke="currentColor" strokeWidth="1.25" />
+          <path d="M2 5.2c0 1 2.7 1.8 6 1.8s6-.8 6-1.8" fill="none" stroke="currentColor" strokeWidth="1.1" />
+        </svg>
+      );
+    case "sm-circ":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <circle cx="8" cy="6" r="3.2" fill="currentColor" />
+        </svg>
+      );
+    case "fr-circ":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <circle cx="8" cy="6" r="4.8" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <circle cx="8" cy="6" r="2.5" fill="currentColor" />
+        </svg>
+      );
+    case "dbl-circ":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <circle cx="8" cy="6" r="5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+          <circle cx="8" cy="6" r="3.1" fill="none" stroke="currentColor" strokeWidth="1.15" />
+        </svg>
+      );
+    case "f-circ":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <circle cx="8" cy="6" r="4.5" fill="currentColor" />
+        </svg>
+      );
+    case "bang":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon
+            points="8,1 9.8,3.6 13.5,2.5 11.8,5.8 14.5,8.2 10.6,8.4 9.2,11.2 7.2,8.6 3.2,9.8 4.8,6.6 1.8,4.2 5.8,3.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
             strokeLinejoin="round"
           />
         </svg>
@@ -1033,6 +1251,7 @@ export function MermaidVisualEditor({
   const [activeInspectorMenu, setActiveInspectorMenu] = useState<
     "shape" | "fill" | "border" | "text" | "edgeRoute" | "edgeColor" | "edgeStyle" | "edgeArrow" | null
   >(null);
+  const [inspectorMenuPlacement, setInspectorMenuPlacement] = useState<"down" | "up">("down");
   const [activeRailFlyout, setActiveRailFlyout] = useState<"shapes" | "line" | null>(null);
   const [defaultEdgeRoute, setDefaultEdgeRoute] = useState<"elbow" | "curved" | "straight">("elbow");
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -2890,7 +3109,23 @@ export function MermaidVisualEditor({
           ? { "--swatch-stroke": primaryNode.style.stroke }
           : {}
       ) as CSSProperties;
-      const popoverPosClass = floating ? styles.shapeMenuDown : styles.shapeMenuUp;
+      const toggleMenu = (menu: "shape" | "fill" | "border" | "text", triggerEl: HTMLElement) => {
+        if (activeInspectorMenu === menu) {
+          setActiveInspectorMenu(null);
+          return;
+        }
+        if (floating) {
+          setInspectorMenuPlacement("down");
+        } else {
+          const rect = triggerEl.getBoundingClientRect();
+          const spaceBelow = window.innerHeight - rect.bottom;
+          const spaceAbove = rect.top - 110;
+          const minNeeded = menu === "shape" ? 280 : 80;
+          setInspectorMenuPlacement(spaceBelow >= minNeeded || spaceBelow >= spaceAbove ? "down" : "up");
+        }
+        setActiveInspectorMenu(menu);
+      };
+      const popoverPosClass = floating || inspectorMenuPlacement === "down" ? styles.shapeMenuDown : styles.shapeMenuUp;
 
       return (
         <div
@@ -2899,7 +3134,7 @@ export function MermaidVisualEditor({
           role="region"
           aria-label={tx("Node properties")}
         >
-          {/* 1. Change shape (3×3 grid dropdown) */}
+          {/* 1. Change shape (grouped Mermaid v12 shapes dropdown) */}
           <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
             <button
               type="button"
@@ -2912,7 +3147,7 @@ export function MermaidVisualEditor({
               title={tx("Change shape")}
               aria-expanded={activeInspectorMenu === "shape"}
               aria-haspopup="menu"
-              onClick={() => setActiveInspectorMenu((m) => (m === "shape" ? null : "shape"))}
+              onClick={(e) => toggleMenu("shape", e.currentTarget)}
             >
               <ShapeGlyph shape={primaryNode.shape} />
               <span className={styles.shapeCaret} aria-hidden="true">
@@ -2968,7 +3203,7 @@ export function MermaidVisualEditor({
               title={tx("Fill color")}
               aria-expanded={activeInspectorMenu === "fill"}
               aria-haspopup="menu"
-              onClick={() => setActiveInspectorMenu((m) => (m === "fill" ? null : "fill"))}
+              onClick={(e) => toggleMenu("fill", e.currentTarget)}
             >
               <span className={styles.fillDotPreview} style={fillPreviewStyle} aria-hidden="true" />
             </button>
@@ -3034,7 +3269,7 @@ export function MermaidVisualEditor({
               title={tx("Border style")}
               aria-expanded={activeInspectorMenu === "border"}
               aria-haspopup="menu"
-              onClick={() => setActiveInspectorMenu((m) => (m === "border" ? null : "border"))}
+              onClick={(e) => toggleMenu("border", e.currentTarget)}
             >
               <span className={styles.borderRingPreview} style={borderPreviewStyle} aria-hidden="true" />
             </button>
@@ -3079,7 +3314,7 @@ export function MermaidVisualEditor({
               title={tx("Text formatting")}
               aria-expanded={activeInspectorMenu === "text"}
               aria-haspopup="menu"
-              onClick={() => setActiveInspectorMenu((m) => (m === "text" ? null : "text"))}
+              onClick={(e) => toggleMenu("text", e.currentTarget)}
             >
               <span className={styles.textTriggerGlyph} aria-hidden="true">
                 T
@@ -3198,7 +3433,22 @@ export function MermaidVisualEditor({
           }),
         );
       };
-      const popoverPosClass = floating ? styles.shapeMenuDown : styles.shapeMenuUp;
+      const toggleEdgeMenu = (menu: "edgeRoute" | "edgeColor" | "edgeStyle" | "edgeArrow", triggerEl: HTMLElement) => {
+        if (activeInspectorMenu === menu) {
+          setActiveInspectorMenu(null);
+          return;
+        }
+        if (floating) {
+          setInspectorMenuPlacement("down");
+        } else {
+          const rect = triggerEl.getBoundingClientRect();
+          const spaceBelow = window.innerHeight - rect.bottom;
+          const spaceAbove = rect.top - 110;
+          setInspectorMenuPlacement(spaceBelow >= 80 || spaceBelow >= spaceAbove ? "down" : "up");
+        }
+        setActiveInspectorMenu(menu);
+      };
+      const popoverPosClass = floating || inspectorMenuPlacement === "down" ? styles.shapeMenuDown : styles.shapeMenuUp;
       const edgeColorStyle = (
         selectedEdge.linkStyle?.stroke
           ? { "--swatch-fill": selectedEdge.linkStyle.stroke, "--swatch-stroke": selectedEdge.linkStyle.stroke }
@@ -3225,7 +3475,7 @@ export function MermaidVisualEditor({
               title={tx("Route")}
               aria-expanded={activeInspectorMenu === "edgeRoute"}
               aria-haspopup="menu"
-              onClick={() => setActiveInspectorMenu((m) => (m === "edgeRoute" ? null : "edgeRoute"))}
+              onClick={(e) => toggleEdgeMenu("edgeRoute", e.currentTarget)}
             >
               <RouteGlyph route={activeRoute} />
               <span className={styles.shapeCaret} aria-hidden="true">
@@ -3268,7 +3518,7 @@ export function MermaidVisualEditor({
               title={tx("Line color")}
               aria-expanded={activeInspectorMenu === "edgeColor"}
               aria-haspopup="menu"
-              onClick={() => setActiveInspectorMenu((m) => (m === "edgeColor" ? null : "edgeColor"))}
+              onClick={(e) => toggleEdgeMenu("edgeColor", e.currentTarget)}
             >
               <span className={styles.fillDotPreview} style={edgeColorStyle} aria-hidden="true" />
             </button>
@@ -3323,7 +3573,7 @@ export function MermaidVisualEditor({
               title={tx("Line style")}
               aria-expanded={activeInspectorMenu === "edgeStyle"}
               aria-haspopup="menu"
-              onClick={() => setActiveInspectorMenu((m) => (m === "edgeStyle" ? null : "edgeStyle"))}
+              onClick={(e) => toggleEdgeMenu("edgeStyle", e.currentTarget)}
             >
               <LineStyleGlyph style={selectedEdge.lineStyle} />
               <span className={styles.shapeCaret} aria-hidden="true">
@@ -3379,7 +3629,7 @@ export function MermaidVisualEditor({
               title={tx("Arrowhead")}
               aria-expanded={activeInspectorMenu === "edgeArrow"}
               aria-haspopup="menu"
-              onClick={() => setActiveInspectorMenu((m) => (m === "edgeArrow" ? null : "edgeArrow"))}
+              onClick={(e) => toggleEdgeMenu("edgeArrow", e.currentTarget)}
             >
               <ArrowheadGlyph arrowhead={selectedEdge.arrowhead} />
               <span className={styles.shapeCaret} aria-hidden="true">
