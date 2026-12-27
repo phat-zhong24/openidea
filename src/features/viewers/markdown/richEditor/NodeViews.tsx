@@ -29,7 +29,7 @@ import { isMdxPath } from "../../fileKinds";
 import { imageUrl } from "../../previewImages";
 import { resolveDocsRootAssetPath } from "../../previewMedia";
 import { renderMermaidSvg } from "../mermaid";
-import { MERMAID_QUICK_STARTERS, clearMermaidLayout } from "../mermaidVisualModel";
+import { MERMAID_QUICK_STARTERS, clearMermaidLayout, detectMermaidDiagramKind } from "../mermaidVisualModel";
 import { PREVIEW_SOURCE_EDIT_DELAY } from "../previewTasks";
 import { remoteImageUrl, resolveLink } from "../render";
 import { ImageResizeHandle } from "./ImageResizeHandle";
@@ -85,10 +85,20 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
   const editable = !readOnly && editor.isEditable;
 
   // Keep freshly created empty ```mermaid / ```math blocks open in source mode so typing never collapses on keystroke 1.
-  const [editingSource, setEditingSource] = useState(() => (isMermaid || isMath) && bodyText.trim().length === 0);
-  const [autoEditVisual, setAutoEditVisual] = useState(
-    () => isMermaid && bodyText.trim().length > 0 && consumeNextMermaidAutoEdit(),
-  );
+  // When inserting a starter diagram from the toolbar, visual/label-editable diagrams open directly in inline visual edit mode,
+  // while code-only chart types (e.g. architecture-beta, agentflow-beta, mindmap) auto-open their Code pane above the preview.
+  const [initialState] = useState(() => {
+    const empty = bodyText.trim().length === 0;
+    const fromInsert = isMermaid && !empty && consumeNextMermaidAutoEdit();
+    const kind = isMermaid && !empty ? detectMermaidDiagramKind(bodyText) : null;
+    const openSourceOnInsert = fromInsert && kind?.mode === "fallback" && !kind.supportsItemLabels;
+    return {
+      editingSource: ((isMermaid || isMath) && empty) || openSourceOnInsert,
+      autoEditVisual: fromInsert && !openSourceOnInsert,
+    };
+  });
+  const [editingSource, setEditingSource] = useState(initialState.editingSource);
+  const [autoEditVisual, setAutoEditVisual] = useState(initialState.autoEditVisual);
   const [mermaidEntry, setMermaidEntry] = useState<{
     key: string;
     svg?: string;

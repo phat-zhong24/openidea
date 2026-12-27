@@ -279,11 +279,11 @@ test("structured sequenceDiagram editing and graceful fallback for pie and mindm
   await pieInput.press("Enter");
   await expect.poll(() => readMarkdownDoc(page)).toContain('"Rust Backend" : 65');
 
-  // 3. Mindmap: graceful fallback without flowchart tools or Labels strip, zoom still works
+  // 3. Mindmap: graceful fallback with specific "Mindmap" chart-type badge, no flowchart tools or Labels strip, zoom still works
   const mindPreview = previews.nth(2);
   await mindPreview.hover();
   await mindPreview.getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(mindPreview.locator('[data-mermaid-fallback-badge="other"]')).toBeVisible();
+  await expect(mindPreview.locator('[data-mermaid-fallback-badge="mindmap"]')).toHaveText("Mindmap");
   await expect(mindPreview.locator("[data-mermaid-fallback-strip]")).toHaveCount(0);
   await expect(mindPreview.getByRole("button", { name: "Add node" })).toHaveCount(0);
   await mindPreview.getByRole("button", { name: "Zoom in", exact: true }).click();
@@ -846,6 +846,19 @@ test("inserts Mermaid diagrams from Insert Diagram toolbar and keeps newly typed
   // Single Undo removes the inserted diagram cleanly
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).not.toContain("```mermaid");
+
+  // 1b. Inserting a code-only chart type (Architecture diagram) auto-opens the Code pane right above the preview AND shows its specific "Architecture diagram" badge
+  await page.getByRole("button", { name: "Insert Diagram", exact: true }).click();
+  const menuArch = page.getByRole("menu", { name: "Insert Diagram" });
+  await menuArch.getByRole("menuitem", { name: "Architecture diagram", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Hide source", exact: true })).toBeVisible();
+  const archVisual = page.locator("[data-mermaid-visual-editor]").first();
+  await expect(archVisual.locator("[data-md-mermaid-preview] > svg")).toBeVisible({ timeout: 15_000 });
+  await archVisual.hover();
+  await archVisual.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(archVisual.locator('[data-mermaid-fallback-badge="architecture"]')).toHaveText("Architecture diagram");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).not.toContain("architecture-beta");
 
   // 2. Typing ```mermaid + Space creates an empty Mermaid code block that shows starter chips AND stays open while typing line-by-line
   await editor.click();

@@ -241,15 +241,15 @@
   opacity: 0.45;
 }
 
-.svgHost svg {
+.svgHost > svg {
   display: block;
   width: 100%;
   max-width: none !important;
   height: auto;
 }
 
-.root[data-edit-mode="inline"] .svgHost svg,
-.expandedViewport .svgHost svg {
+.root[data-edit-mode="inline"] .svgHost > svg,
+.expandedViewport .svgHost > svg {
   overflow: visible;
 }
 

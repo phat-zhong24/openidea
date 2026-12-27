@@ -16,11 +16,70 @@ export type MermaidDiagramSubtype =
   | "state"
   | "class"
   | "er"
+  | "mindmap"
+  | "journey"
+  | "gitGraph"
+  | "requirement"
   | "pie"
   | "gantt"
   | "timeline"
-  | "journey"
+  | "kanban"
+  | "xychart"
+  | "quadrantChart"
+  | "sankey"
+  | "treemap"
+  | "radar"
+  | "venn"
+  | "ishikawa"
+  | "block"
+  | "architecture"
+  | "c4"
+  | "packet"
+  | "swimlane"
+  | "agentflow"
+  | "usecase"
+  | "treeView"
+  | "eventmodeling"
+  | "wardley"
+  | "cynefin"
+  | "railroad"
   | "other";
+
+export const MERMAID_DIAGRAM_LABELS: Record<MermaidDiagramSubtype, string> = {
+  flowchart: "Flowchart",
+  sequence: "Sequence diagram",
+  state: "State diagram",
+  class: "Class diagram",
+  er: "ER diagram",
+  mindmap: "Mindmap",
+  journey: "User journey",
+  gitGraph: "Git graph",
+  requirement: "Requirement diagram",
+  pie: "Pie chart",
+  gantt: "Gantt chart",
+  timeline: "Timeline",
+  kanban: "Kanban",
+  xychart: "XY chart",
+  quadrantChart: "Quadrant chart",
+  sankey: "Sankey",
+  treemap: "Treemap",
+  radar: "Radar chart",
+  venn: "Venn diagram",
+  ishikawa: "Ishikawa diagram",
+  block: "Block diagram",
+  architecture: "Architecture diagram",
+  c4: "C4 diagram",
+  packet: "Packet diagram",
+  swimlane: "Swimlane",
+  agentflow: "Agent flow",
+  usecase: "Use case diagram",
+  treeView: "Tree view",
+  eventmodeling: "Event modeling",
+  wardley: "Wardley map",
+  cynefin: "Cynefin",
+  railroad: "Railroad diagram",
+  other: "Diagram",
+};
 
 export interface MermaidDiagramKind {
   mode: MermaidDiagramMode;
@@ -693,8 +752,11 @@ function firstDirectiveLine(source: string): { line: string; index: number } | n
 export function detectMermaidDiagramKind(source: string): MermaidDiagramKind {
   const first = firstDirectiveLine(source);
   if (!first) return { mode: "fallback", subtype: "other", supportsItemLabels: false };
-  const token = first.line.split(/\s+/)[0] ?? "";
-  if (token === "flowchart" || token === "graph") {
+  const rawToken = first.line.split(/\s+/)[0] ?? "";
+  const token = rawToken.replace(/:$/, "");
+  const lower = token.toLowerCase();
+
+  if (token === "flowchart" || token === "flowchart-v2" || token === "flowchart-elk" || token === "graph") {
     return { mode: "flowchart", subtype: "flowchart", supportsItemLabels: true };
   }
   if (token === "sequenceDiagram") {
@@ -720,6 +782,77 @@ export function detectMermaidDiagramKind(source: string): MermaidDiagramKind {
   }
   if (token === "journey") {
     return { mode: "fallback", subtype: "journey", supportsItemLabels: true };
+  }
+  if (token === "mindmap") return { mode: "fallback", subtype: "mindmap", supportsItemLabels: false };
+  if (token === "gitGraph") return { mode: "fallback", subtype: "gitGraph", supportsItemLabels: false };
+  if (token === "requirementDiagram" || token === "requirement") {
+    return { mode: "fallback", subtype: "requirement", supportsItemLabels: false };
+  }
+  if (token === "kanban") return { mode: "fallback", subtype: "kanban", supportsItemLabels: false };
+  if (token === "xychart" || token === "xychart-beta") {
+    return { mode: "fallback", subtype: "xychart", supportsItemLabels: false };
+  }
+  if (token === "quadrantChart") return { mode: "fallback", subtype: "quadrantChart", supportsItemLabels: false };
+  if (token === "sankey" || token === "sankey-beta") {
+    return { mode: "fallback", subtype: "sankey", supportsItemLabels: false };
+  }
+  if (token === "treemap" || token === "treemap-beta") {
+    return { mode: "fallback", subtype: "treemap", supportsItemLabels: false };
+  }
+  if (token === "radar" || token === "radar-beta") {
+    return { mode: "fallback", subtype: "radar", supportsItemLabels: false };
+  }
+  if (token === "venn" || token === "venn-beta") {
+    return { mode: "fallback", subtype: "venn", supportsItemLabels: false };
+  }
+  if (lower === "ishikawa" || lower === "ishikawa-beta") {
+    return { mode: "fallback", subtype: "ishikawa", supportsItemLabels: false };
+  }
+  if (token === "block" || token === "block-beta") {
+    return { mode: "fallback", subtype: "block", supportsItemLabels: false };
+  }
+  if (token === "architecture" || token === "architecture-beta") {
+    return { mode: "fallback", subtype: "architecture", supportsItemLabels: false };
+  }
+  if (
+    token === "C4Context" ||
+    token === "C4Container" ||
+    token === "C4Component" ||
+    token === "C4Dynamic" ||
+    token === "C4Deployment"
+  ) {
+    return { mode: "fallback", subtype: "c4", supportsItemLabels: false };
+  }
+  if (token === "packet" || token === "packet-beta") {
+    return { mode: "fallback", subtype: "packet", supportsItemLabels: false };
+  }
+  if (token === "swimlane" || token === "swimlane-beta") {
+    return { mode: "fallback", subtype: "swimlane", supportsItemLabels: false };
+  }
+  if (token === "agentflow" || token === "agentflow-beta") {
+    return { mode: "fallback", subtype: "agentflow", supportsItemLabels: false };
+  }
+  if (token === "usecase" || token === "usecase-beta") {
+    return { mode: "fallback", subtype: "usecase", supportsItemLabels: false };
+  }
+  if (token === "treeView" || token === "treeView-beta") {
+    return { mode: "fallback", subtype: "treeView", supportsItemLabels: false };
+  }
+  if (token === "eventmodeling") return { mode: "fallback", subtype: "eventmodeling", supportsItemLabels: false };
+  if (lower === "wardley" || lower === "wardley-beta") {
+    return { mode: "fallback", subtype: "wardley", supportsItemLabels: false };
+  }
+  if (lower === "cynefin" || lower === "cynefin-beta") {
+    return { mode: "fallback", subtype: "cynefin", supportsItemLabels: false };
+  }
+  if (
+    lower === "railroad" ||
+    lower === "railroad-beta" ||
+    lower === "railroad-ebnf-beta" ||
+    lower === "railroad-abnf-beta" ||
+    lower === "railroad-peg-beta"
+  ) {
+    return { mode: "fallback", subtype: "railroad", supportsItemLabels: false };
   }
   return { mode: "fallback", subtype: "other", supportsItemLabels: false };
 }

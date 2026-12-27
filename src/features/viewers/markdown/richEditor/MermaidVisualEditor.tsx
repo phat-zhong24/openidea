@@ -68,6 +68,7 @@ import {
   BASIC_FLOWCHART_SHAPES,
   EXTENDED_FLOWCHART_SHAPES,
   FLOWCHART_SHAPES,
+  MERMAID_DIAGRAM_LABELS,
   SYMBOL_FLOWCHART_SHAPES,
   SYSTEM_FLOWCHART_SHAPES,
   addFlowchartEdge,
@@ -4019,7 +4020,7 @@ export function MermaidVisualEditor({
 
       {kind.mode === "structured" && (
         <>
-          <span className={styles.badge}>{kind.subtype}</span>
+          <span className={styles.badge}>{tx(MERMAID_DIAGRAM_LABELS[kind.subtype])}</span>
           <button
             type="button"
             className={styles.toolBtn}
@@ -4041,7 +4042,7 @@ export function MermaidVisualEditor({
 
       {kind.mode === "fallback" && (
         <span className={styles.badge} data-mermaid-fallback-badge={kind.subtype}>
-          {kind.subtype === "other" ? tx("Diagram") : kind.subtype}
+          {tx(MERMAID_DIAGRAM_LABELS[kind.subtype])}
         </span>
       )}
 

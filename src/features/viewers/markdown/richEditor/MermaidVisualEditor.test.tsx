@@ -475,12 +475,14 @@ describe("MermaidVisualEditor in Live Preview", () => {
     await waitFor(() => expect(view.state.doc.toString()).toContain('"Rust Core" : 60'));
   });
 
-  it("gracefully falls back for non-label diagrams like mindmap without flowchart tools or label strip", async () => {
+  it("gracefully falls back for non-label diagrams like mindmap with a specific chart-type badge and without flowchart tools or label strip", async () => {
     const mindmapDoc = "```mermaid\nmindmap\n  root((OpenIDEA))\n```\n";
     const { rendered } = mountDoc(mindmapDoc);
     await waitFor(() => expect(rendered.container.querySelector("[data-md-mermaid-preview] svg")).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(rendered.container.querySelector('[data-mermaid-fallback-badge="other"]')).not.toBeNull();
+    const badge = rendered.container.querySelector('[data-mermaid-fallback-badge="mindmap"]');
+    expect(badge).not.toBeNull();
+    expect(badge).toHaveTextContent("Mindmap");
     expect(rendered.container.querySelector("[data-mermaid-fallback-strip]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add node" })).toBeNull();
   });
@@ -930,6 +932,19 @@ describe("MermaidVisualEditor in Live Preview", () => {
     // Single Undo removes the inserted diagram cleanly
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(view.state.doc.toString()).not.toContain("```mermaid"));
+
+    // Inserting a code-only chart type (Architecture diagram) auto-opens the Code pane right above the preview AND shows its specific chart type badge
+    fireEvent.click(screen.getByRole("button", { name: "Insert Diagram" }));
+    const menu2 = await waitFor(() => screen.getByRole("menu", { name: "Insert Diagram" }));
+    fireEvent.click(within(menu2).getByRole("menuitem", { name: "Architecture diagram" }));
+    await waitFor(() => expect(view.state.doc.toString()).toContain("architecture-beta"));
+    expect(screen.getByRole("button", { name: "Hide source" })).toBeInTheDocument();
+    const archVisual = rendered.container.querySelector<HTMLElement>("[data-mermaid-visual-editor]")!;
+    expect(archVisual).toHaveAttribute("data-edit-mode", "reading");
+    fireEvent.click(within(archVisual).getByRole("button", { name: "Edit" }));
+    expect(rendered.container.querySelector('[data-mermaid-fallback-badge="architecture"]')).toHaveTextContent(
+      "Architecture diagram",
+    );
   });
 
   it("keeps newly created empty mermaid code blocks open for typing and offers starter template chips", async () => {

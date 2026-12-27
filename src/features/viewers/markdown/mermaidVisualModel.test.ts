@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   FLOWCHART_SHAPES,
+  MERMAID_DIAGRAM_LABELS,
+  MERMAID_STARTER_GROUPS,
   addFlowchartEdge,
   addFlowchartNode,
   addStructuredItem,
@@ -86,10 +88,25 @@ describe("detectMermaidDiagramKind", () => {
     });
     expect(detectMermaidDiagramKind("mindmap\n  root((IDE))")).toEqual({
       mode: "fallback",
-      subtype: "other",
+      subtype: "mindmap",
       supportsItemLabels: false,
     });
     expect(detectMermaidDiagramKind("quadrantChart\n  x-axis Low --> High")).toEqual({
+      mode: "fallback",
+      subtype: "quadrantChart",
+      supportsItemLabels: false,
+    });
+    expect(detectMermaidDiagramKind("agentflow-beta\n  A[User] --> B[Agent]")).toEqual({
+      mode: "fallback",
+      subtype: "agentflow",
+      supportsItemLabels: false,
+    });
+    expect(detectMermaidDiagramKind("architecture-beta\n  service db(database)[DB]")).toEqual({
+      mode: "fallback",
+      subtype: "architecture",
+      supportsItemLabels: false,
+    });
+    expect(detectMermaidDiagramKind("unknownCustomDiagram\n  foo")).toEqual({
       mode: "fallback",
       subtype: "other",
       supportsItemLabels: false,
@@ -99,6 +116,15 @@ describe("detectMermaidDiagramKind", () => {
       subtype: "other",
       supportsItemLabels: false,
     });
+
+    // Every Mermaid v12 starter template resolves to its specific diagram subtype & human-readable label (never generic "other").
+    for (const group of MERMAID_STARTER_GROUPS) {
+      for (const tpl of group.items) {
+        const detected = detectMermaidDiagramKind(tpl.source);
+        expect(detected.subtype).toBe(tpl.id);
+        expect(MERMAID_DIAGRAM_LABELS[detected.subtype]).toBe(tpl.label);
+      }
+    }
   });
 });
 
