@@ -12,7 +12,7 @@ import type { Editor } from "@tiptap/react";
 import clsx from "clsx";
 import { tx } from "@/platform/i18n";
 import { Icon, type IconName } from "@/ui";
-import { MERMAID_STARTER_TEMPLATES } from "../mermaidVisualModel";
+import { MERMAID_STARTER_GROUPS } from "../mermaidVisualModel";
 import { markNextMermaidAutoEdit } from "./NodeViews";
 import { activeTableColumnInfo, setGfmColumnAlignment } from "./schema";
 import styles from "./MarkdownRichEditor.module.css";
@@ -290,18 +290,27 @@ export function RichToolbar({ editor, readOnly }: RichToolbarProps) {
             <Icon name="hierarchy" size={15} />
           </button>
           {popover === "diagram" && !readOnly && (
-            <div className={styles.dropdownMenu} role="menu" aria-label={tx("Insert Diagram")}>
-              {MERMAID_STARTER_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  role="menuitem"
-                  className={styles.dropdownItem}
-                  onMouseDown={keepSelection}
-                  onClick={() => insertMermaidDiagram(tpl.source)}
-                >
-                  {tx(tpl.label)}
-                </button>
+            <div
+              className={clsx(styles.dropdownMenu, styles.diagramDropdownMenu)}
+              role="menu"
+              aria-label={tx("Insert Diagram")}
+            >
+              {MERMAID_STARTER_GROUPS.map((group) => (
+                <div key={group.label} role="group" aria-label={tx(group.label)} className={styles.dropdownGroup}>
+                  <div className={styles.dropdownGroupTitle}>{tx(group.label)}</div>
+                  {group.items.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      role="menuitem"
+                      className={styles.dropdownItem}
+                      onMouseDown={keepSelection}
+                      onClick={() => insertMermaidDiagram(tpl.source)}
+                    >
+                      {tx(tpl.label)}
+                    </button>
+                  ))}
+                </div>
               ))}
             </div>
           )}

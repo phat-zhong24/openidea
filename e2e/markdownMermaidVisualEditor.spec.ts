@@ -827,10 +827,14 @@ test("inserts Mermaid diagrams from Insert Diagram toolbar and keeps newly typed
   const editor = page.getByRole("textbox", { name: "Rich Markdown editor" });
   await expect(editor).toBeVisible();
 
-  // 1. Insert Diagram dropdown -> Flowchart inserts clean GFM ```mermaid and lands directly in inline visual edit mode
+  // 1. Insert Diagram dropdown -> keeps menu items single-line (no wrapping on "Sequence diagram"), exposes all 32 Mermaid v12 diagram types across 3 groups, and lands Flowchart directly in inline visual edit mode
   await page.getByRole("button", { name: "Insert Diagram", exact: true }).click();
   const menu = page.getByRole("menu", { name: "Insert Diagram" });
   await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem")).toHaveCount(32);
+  const seqBox = await menu.getByRole("menuitem", { name: "Sequence diagram", exact: true }).boundingBox();
+  expect(seqBox).not.toBeNull();
+  expect(seqBox!.height).toBeLessThanOrEqual(30);
   await menu.getByRole("menuitem", { name: "Flowchart", exact: true }).click();
 
   const visual = page.locator("[data-mermaid-visual-editor]").first();
@@ -864,4 +868,23 @@ test("inserts Mermaid diagrams from Insert Diagram toolbar and keeps newly typed
   await expect(typedVisual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
   await expect(typedVisual.getByRole("alert")).toHaveCount(0);
   await expect.poll(() => readMarkdownDoc(page)).toContain("X[Alpha] --> Y[Beta]");
+
+  // 3. Every single one of the 32 Mermaid v12 starter templates in MERMAID_STARTER_GROUPS renders a valid SVG with zero errors
+  const failedTemplates = await page.evaluate(async () => {
+    const modelPath = "/src/features/viewers/markdown/mermaidVisualModel.ts";
+    const mermaidPath = "/src/features/viewers/markdown/mermaid.ts";
+    const { MERMAID_STARTER_GROUPS } = await import(/* @vite-ignore */ modelPath);
+    const { renderMermaidSvg } = await import(/* @vite-ignore */ mermaidPath);
+    const failures: Array<{ id: string; error: string }> = [];
+    for (const group of MERMAID_STARTER_GROUPS) {
+      for (const tpl of group.items) {
+        const res = await renderMermaidSvg(tpl.source);
+        if (!res || "error" in res || !res.svg.includes("<svg")) {
+          failures.push({ id: tpl.id, error: res && "error" in res ? res.error : "empty result" });
+        }
+      }
+    }
+    return failures;
+  });
+  expect(failedTemplates).toEqual([]);
 });

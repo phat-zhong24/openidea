@@ -29,7 +29,7 @@ import { isMdxPath } from "../../fileKinds";
 import { imageUrl } from "../../previewImages";
 import { resolveDocsRootAssetPath } from "../../previewMedia";
 import { renderMermaidSvg } from "../mermaid";
-import { MERMAID_STARTER_TEMPLATES, clearMermaidLayout } from "../mermaidVisualModel";
+import { MERMAID_QUICK_STARTERS, clearMermaidLayout } from "../mermaidVisualModel";
 import { PREVIEW_SOURCE_EDIT_DELAY } from "../previewTasks";
 import { remoteImageUrl, resolveLink } from "../render";
 import { ImageResizeHandle } from "./ImageResizeHandle";
@@ -211,7 +211,7 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
           data-mermaid-starter-bar=""
         >
           <span className={styles.mermaidStarterLabel}>{tx("Start from a template")}</span>
-          {MERMAID_STARTER_TEMPLATES.map((tpl) => (
+          {MERMAID_QUICK_STARTERS.map((tpl) => (
             <button
               key={tpl.id}
               type="button"

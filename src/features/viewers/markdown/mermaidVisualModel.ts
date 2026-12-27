@@ -310,45 +310,209 @@ export interface MermaidStarterTemplate {
   source: string;
 }
 
-export const MERMAID_STARTER_TEMPLATES: readonly MermaidStarterTemplate[] = [
+export interface MermaidStarterGroup {
+  label: string;
+  items: readonly MermaidStarterTemplate[];
+}
+
+export const MERMAID_STARTER_GROUPS: readonly MermaidStarterGroup[] = [
   {
-    id: "flowchart",
-    label: "Flowchart",
-    source: "flowchart LR\n  A[Start] --> B[End]",
+    label: "Diagrams",
+    items: [
+      {
+        id: "flowchart",
+        label: "Flowchart",
+        source: "flowchart LR\n  A[Start] --> B[End]",
+      },
+      {
+        id: "sequence",
+        label: "Sequence diagram",
+        source:
+          "sequenceDiagram\n  participant A as Client\n  participant B as Server\n  A->>B: Request\n  B-->>A: Response",
+      },
+      {
+        id: "state",
+        label: "State diagram",
+        source: "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running: Start\n  Running --> [*]",
+      },
+      {
+        id: "class",
+        label: "Class diagram",
+        source:
+          "classDiagram\n  class Service {\n    +run()\n  }\n  class Store {\n    +save()\n  }\n  Service --> Store",
+      },
+      {
+        id: "er",
+        label: "ER diagram",
+        source: "erDiagram\n  USER ||--o{ ORDER : places",
+      },
+      {
+        id: "mindmap",
+        label: "Mindmap",
+        source: "mindmap\n  root((Topic))\n    Branch A\n      Detail 1\n    Branch B\n      Detail 2",
+      },
+      {
+        id: "journey",
+        label: "User journey",
+        source:
+          "journey\n  title Onboarding\n  section Sign Up\n    Create account: 5: User\n    Verify email: 4: User",
+      },
+      {
+        id: "gitGraph",
+        label: "Git graph",
+        source: "gitGraph\n  commit\n  branch feature\n  checkout feature\n  commit\n  checkout main\n  merge feature",
+      },
+      {
+        id: "requirement",
+        label: "Requirement diagram",
+        source:
+          "requirementDiagram\n  requirement auth_req {\n    id: 1\n    text: Authenticate users\n    risk: medium\n    verifymethod: test\n  }\n  element auth_svc {\n    type: service\n  }\n  auth_svc - satisfies -> auth_req",
+      },
+    ],
   },
   {
-    id: "sequence",
-    label: "Sequence diagram",
-    source:
-      "sequenceDiagram\n  participant A as Client\n  participant B as Server\n  A->>B: Request\n  B-->>A: Response",
+    label: "Charts & Planning",
+    items: [
+      {
+        id: "pie",
+        label: "Pie chart",
+        source: 'pie title Distribution\n  "Part A" : 60\n  "Part B" : 40',
+      },
+      {
+        id: "gantt",
+        label: "Gantt chart",
+        source:
+          "gantt\n  title Schedule\n  dateFormat YYYY-MM-DD\n  section Phase 1\n    Task A :a1, 2026-01-01, 5d\n    Task B :after a1, 4d",
+      },
+      {
+        id: "timeline",
+        label: "Timeline",
+        source: "timeline\n  title Roadmap\n  Q1 : Design : Prototype\n  Q2 : Launch : Iterate",
+      },
+      {
+        id: "kanban",
+        label: "Kanban",
+        source:
+          "kanban\n  Todo\n    id1[Design spec]\n  In Progress\n    id2[Build prototype]\n  Done\n    id3[Kickoff]",
+      },
+      {
+        id: "xychart",
+        label: "XY chart",
+        source:
+          'xychart\n  title "Monthly Metrics"\n  x-axis [Jan, Feb, Mar, Apr]\n  y-axis "Count" 0 --> 100\n  bar [30, 55, 70, 90]\n  line [25, 50, 65, 85]',
+      },
+      {
+        id: "quadrantChart",
+        label: "Quadrant chart",
+        source:
+          "quadrantChart\n  title Priority Matrix\n  x-axis Low Effort --> High Effort\n  y-axis Low Impact --> High Impact\n  quadrant-1 Plan\n  quadrant-2 Quick Wins\n  quadrant-3 Fill-ins\n  quadrant-4 Defer\n  Feature A: [0.3, 0.8]\n  Feature B: [0.7, 0.6]",
+      },
+      {
+        id: "sankey",
+        label: "Sankey",
+        source: "sankey\n  Traffic,Signup,60\n  Traffic,Bounce,40\n  Signup,Active,45\n  Signup,Churn,15",
+      },
+      {
+        id: "treemap",
+        label: "Treemap",
+        source: 'treemap-beta\n"Platform"\n  "Frontend": 40\n  "Backend": 60',
+      },
+      {
+        id: "radar",
+        label: "Radar chart",
+        source:
+          'radar-beta\n  title Capabilities\n  axis a["Speed"], b["Quality"], c["Scale"]\n  curve team["Team A"]{4, 5, 3}',
+      },
+      {
+        id: "venn",
+        label: "Venn diagram",
+        source: 'venn-beta\n  set A["Frontend"]:10\n  set B["Backend"]:10\n  union A,B["Fullstack"]:4',
+      },
+      {
+        id: "ishikawa",
+        label: "Ishikawa diagram",
+        source: "ishikawa-beta\n  Slow Latency\n    Network\n      DNS Lookup\n    Database\n      Missing Index",
+      },
+    ],
   },
   {
-    id: "state",
-    label: "State diagram",
-    source: "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running: Start\n  Running --> [*]",
-  },
-  {
-    id: "class",
-    label: "Class diagram",
-    source: "classDiagram\n  class Service {\n    +run()\n  }\n  class Store {\n    +save()\n  }\n  Service --> Store",
-  },
-  {
-    id: "er",
-    label: "ER diagram",
-    source: "erDiagram\n  USER ||--o{ ORDER : places",
-  },
-  {
-    id: "pie",
-    label: "Pie chart",
-    source: 'pie title Distribution\n  "Part A" : 60\n  "Part B" : 40',
-  },
-  {
-    id: "gantt",
-    label: "Gantt chart",
-    source:
-      "gantt\n  title Schedule\n  dateFormat YYYY-MM-DD\n  section Phase 1\n    Task A :a1, 2026-01-01, 5d\n    Task B :after a1, 4d",
+    label: "Architecture & Systems",
+    items: [
+      {
+        id: "block",
+        label: "Block diagram",
+        source: 'block\n  columns 3\n  Client["Client"] space API["API"]\n  Client --> API',
+      },
+      {
+        id: "architecture",
+        label: "Architecture diagram",
+        source:
+          "architecture-beta\n  group api(cloud)[API]\n  service server(server)[Server] in api\n  service db(database)[Database] in api\n  server:R -- L:db",
+      },
+      {
+        id: "c4",
+        label: "C4 diagram",
+        source:
+          'C4Context\n  Person(user, "User", "Uses the application")\n  System(app, "Web App", "Delivers features")\n  Rel(user, app, "Uses")',
+      },
+      {
+        id: "packet",
+        label: "Packet diagram",
+        source: 'packet\n0-15: "Source Port"\n16-31: "Destination Port"\n32-63: "Sequence Number"',
+      },
+      {
+        id: "swimlane",
+        label: "Swimlane",
+        source:
+          "swimlane-beta\n  subgraph Client\n    A[Submit]\n  end\n  subgraph Server\n    B[Process]\n  end\n  A --> B",
+      },
+      {
+        id: "agentflow",
+        label: "Agent flow",
+        source: "agentflow-beta\n  A[User] --> B[Agent]\n  B --> C[Tool]",
+      },
+      {
+        id: "usecase",
+        label: "Use case diagram",
+        source:
+          "usecase-beta\n  actor User\n  systemBoundary App\n    U1(Sign In)\n    U2(View Dashboard)\n  end\n  User --> U1\n  User --> U2",
+      },
+      {
+        id: "treeView",
+        label: "Tree view",
+        source: 'treeView-beta\n  "src"\n    "index.ts"\n    "utils.ts"',
+      },
+      {
+        id: "eventmodeling",
+        label: "Event modeling",
+        source: "eventmodeling\n  tf 01 ui OrderForm\n  tf 02 cmd CreateOrder ->> 01\n  tf 03 evt OrderCreated ->> 02",
+      },
+      {
+        id: "wardley",
+        label: "Wardley map",
+        source:
+          "wardley-beta\n  title Value Chain\n  anchor User [0.95, 0.50]\n  component App [0.70, 0.55]\n  component Database [0.30, 0.80]\n  User -> App\n  App -> Database",
+      },
+      {
+        id: "cynefin",
+        label: "Cynefin",
+        source:
+          'cynefin-beta\n  clear\n    "Known SOP"\n  complicated\n    "Architecture Review"\n  complex\n    "New Product"\n  chaotic\n    "Outage Response"',
+      },
+      {
+        id: "railroad",
+        label: "Railroad diagram",
+        source: 'railroad-beta\n  expr = sequence(terminal("id"), optional(terminal("=")));',
+      },
+    ],
   },
 ];
+
+const QUICK_STARTER_IDS = new Set(["flowchart", "sequence", "state", "class", "er", "pie", "gantt"]);
+
+export const MERMAID_QUICK_STARTERS: readonly MermaidStarterTemplate[] = MERMAID_STARTER_GROUPS.flatMap(
+  (g) => g.items,
+).filter((t) => QUICK_STARTER_IDS.has(t.id));
 
 const MERMAID_SHAPE_ALIASES: Record<string, FlowchartNodeShape> = {
   // Basic 9 shapes & their Mermaid v12 aliases
