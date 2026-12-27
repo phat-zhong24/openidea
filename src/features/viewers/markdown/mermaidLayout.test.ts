@@ -459,4 +459,19 @@ describe("mermaid.ts integration with %% openidea-layout:", () => {
     expect(wrapper.style.display).toBe("block");
     expect(p.style.textAlign).toBe("left");
   });
+
+  it("keeps viewBox frozen during live drag previews when preserveViewBox is set, then refits on drop", () => {
+    const svg = parseSvgEl(buildFlowchartSvg());
+    const initialViewBox = svg.getAttribute("viewBox");
+    const source = "flowchart LR\n  A[API] --> B[DB]";
+
+    // Live drag preview moves B far past the original bottom-right edge without shifting viewBox mid-drag.
+    applyMermaidLayoutToSvg(svg, source, { nodes: { B: [300, 220] } }, { preserveViewBox: true });
+    expect(svg.getAttribute("viewBox")).toBe(initialViewBox);
+    expect(svg.querySelector<SVGGElement>("#flowchart-B-1")!.getAttribute("transform")).toBe("translate(560, 280)");
+
+    // On drop (without preserveViewBox), viewBox expands cleanly to fit the dropped node.
+    applyMermaidLayoutToSvg(svg, source, { nodes: { B: [300, 220] } });
+    expect(svg.getAttribute("viewBox")).not.toBe(initialViewBox);
+  });
 });

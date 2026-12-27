@@ -248,6 +248,11 @@
   height: auto;
 }
 
+.root[data-edit-mode="inline"] .svgHost svg,
+.expandedViewport .svgHost svg {
+  overflow: visible;
+}
+
 .overlaySvg {
   position: absolute;
   inset: 0;

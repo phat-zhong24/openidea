@@ -766,6 +766,7 @@ export function applyMermaidLayoutToSvg(
   svg: SVGSVGElement,
   source: string,
   layoutOverride?: MermaidLayoutData,
+  options?: { preserveViewBox?: boolean },
 ): boolean {
   syncMermaidNodeTextAlignment(svg);
   const layout = layoutOverride ?? parseMermaidLayout(source);
@@ -985,7 +986,10 @@ export function applyMermaidLayoutToSvg(
   }
 
   // Restore or update viewBox so moved/pinned nodes and bends never clip (and discarded Dagre shifts never bloat scale).
-  const origVbNums = (svg.getAttribute(ORIG_VIEWBOX_ATTR) ?? "").trim().split(/\s+/).map(Number);
+  // Skip viewBox resizing during active pointer drags (`preserveViewBox: true`) so the coordinate space never shifts under the cursor.
+  const origVbNums = options?.preserveViewBox
+    ? []
+    : (svg.getAttribute(ORIG_VIEWBOX_ATTR) ?? "").trim().split(/\s+/).map(Number);
   if (origVbNums.length === 4 && origVbNums.every(Number.isFinite)) {
     const origX = origVbNums[0]!;
     const origY = origVbNums[1]!;

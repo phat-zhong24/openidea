@@ -1092,6 +1092,16 @@ type DragSession =
       startPanY: number;
     };
 
+function snapGuidesEqual(a: readonly SnapGuide[], b: readonly SnapGuide[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.axis !== y.axis || x.pos !== y.pos || x.from !== y.from || x.to !== y.to) return false;
+  }
+  return true;
+}
+
 function clientToSvgPoint(
   svgEl: SVGSVGElement,
   clientX: number,
@@ -1256,6 +1266,7 @@ export function MermaidVisualEditor({
   const [defaultEdgeRoute, setDefaultEdgeRoute] = useState<"elbow" | "curved" | "straight">("elbow");
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
+  const [activeDragKind, setActiveDragKind] = useState<"moveNodes" | "bendEdge" | null>(null);
   const [connectPreview, setConnectPreview] = useState<{ from: SvgPoint; to: SvgPoint } | null>(null);
   const [duplicateGhosts, setDuplicateGhosts] = useState<Array<{ id: string; box: SvgRect }>>([]);
   const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
@@ -1317,21 +1328,28 @@ export function MermaidVisualEditor({
 
   useLayoutEffect(() => {
     if (kind.mode !== "flowchart" || !mermaidSvg) return;
-    const sync = () => {
+    // Apply layout synchronously before paint so layout-only updates (drag drop, bend, nudge, Reset to Auto)
+    // mutate the already-mounted SVG in place with real getBBox() measurements and zero 1-frame blink.
+    const svgNow = getActiveSvg();
+    if (svgNow) {
+      applyMermaidLayoutToSvg(svgNow, source);
+    }
+    const syncGeometry = () => {
+      if (dragRef.current) return;
       const svg = getActiveSvg();
-      if (svg && shouldApplyMermaidLayout(source)) {
-        // Re-apply layout once mounted so real DOM getBBox() measurements govern exact node/arrowhead borders.
+      if (svg) {
         applyMermaidLayoutToSvg(svg, source);
       }
       if (isVisualActive) {
         setGeometry(svg ? extractSvgGeometry(svg, source) : null);
       }
     };
-    const raf = requestAnimationFrame(sync);
-    // Also run synchronously on microtask for jsdom / immediate test interactions.
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) sync();
+      if (!cancelled) syncGeometry();
+    });
+    const raf = requestAnimationFrame(() => {
+      if (!cancelled) syncGeometry();
     });
     return () => {
       cancelled = true;
@@ -2348,7 +2366,8 @@ export function MermaidVisualEditor({
         return;
       }
 
-      const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, geometry.viewBox);
+      const activeViewBox = drag.kind === "moveNodes" ? drag.baseGeometry.viewBox : geometry.viewBox;
+      const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, activeViewBox);
 
       if (drag.kind === "moveNodes") {
         const rawDx = pt.x - drag.startSvg.x;
@@ -2356,13 +2375,14 @@ export function MermaidVisualEditor({
         if (!drag.moved && Math.hypot(rawDx, rawDy) < 3) return;
         if (!drag.moved) {
           e.currentTarget.setPointerCapture?.(e.pointerId);
+          setActiveDragKind("moveNodes");
         }
         drag.moved = true;
 
         const snapped = computeSnapGuides(new Set(drag.nodeIds), rawDx, rawDy, drag.baseGeometry, 6);
         drag.lastDx = Math.round(snapped.dx);
         drag.lastDy = Math.round(snapped.dy);
-        setSnapGuides(snapped.guides);
+        setSnapGuides((prev) => (snapGuidesEqual(prev, snapped.guides) ? prev : snapped.guides));
 
         if (drag.duplicateOnDrop) {
           // Option/Alt+drag: keep originals visually fixed and show ghost boxes at the duplicate drop positions.
@@ -2387,7 +2407,7 @@ export function MermaidVisualEditor({
           return;
         }
 
-        // Live 60fps DOM preview without re-running Mermaid.
+        // Live 60fps DOM preview without re-running Mermaid or mutating viewBox mid-drag (prevents coordinate-space oscillation).
         if (svg) {
           const previewLayout: ReturnType<typeof parseMermaidLayout> = {
             nodes: { ...drag.initialLayout.nodes },
@@ -2403,16 +2423,27 @@ export function MermaidVisualEditor({
               previewLayout.nodes[id] = [prev[0] + drag.lastDx, prev[1] + drag.lastDy];
             }
           }
-          applyMermaidLayoutToSvg(svg, source, previewLayout);
+          applyMermaidLayoutToSvg(svg, source, previewLayout, { preserveViewBox: true });
+        }
+
+        // Move the overlay selection boxes in exact lockstep via direct DOM transform (zero per-frame React re-render).
+        const overlay = overlaySvgRef.current;
+        if (overlay) {
+          const tr = `translate(${drag.lastDx}, ${drag.lastDy})`;
+          for (const id of drag.nodeIds) {
+            const g = overlay.querySelector<SVGGElement>(`[data-overlay-node="${CSS.escape(id)}"]`);
+            if (g) g.setAttribute("transform", tr);
+          }
         }
 
         // Highlight subgraph container when dragging a single node over a different subgraph.
         if (drag.nodeIds.length === 1) {
           const draggedNode = flowchart?.nodes.find((n) => n.id === drag.nodeIds[0]);
           const hitSg = drag.baseGeometry.subgraphs.find((sg) => pointInBox(pt, sg.box));
-          setHoveredSubgraphDrop(hitSg && hitSg.id !== draggedNode?.subgraphId ? hitSg.id : null);
+          const nextSg = hitSg && hitSg.id !== draggedNode?.subgraphId ? hitSg.id : null;
+          setHoveredSubgraphDrop((prev) => (prev === nextSg ? prev : nextSg));
         } else {
-          setHoveredSubgraphDrop(null);
+          setHoveredSubgraphDrop((prev) => (prev === null ? prev : null));
         }
         return;
       }
@@ -2446,6 +2477,7 @@ export function MermaidVisualEditor({
         if (!drag.moved && Math.hypot(lockedPt.x - drag.currentSvg.x, lockedPt.y - drag.currentSvg.y) < 3) return;
         if (!drag.moved) {
           e.currentTarget.setPointerCapture?.(e.pointerId);
+          setActiveDragKind("bendEdge");
         }
         drag.currentSvg = lockedPt;
         drag.moved = true;
@@ -2463,7 +2495,7 @@ export function MermaidVisualEditor({
               },
             },
           };
-          applyMermaidLayoutToSvg(svg, source, previewLayout);
+          applyMermaidLayoutToSvg(svg, source, previewLayout, { preserveViewBox: true });
         }
         return;
       }
@@ -2490,15 +2522,23 @@ export function MermaidVisualEditor({
     (e: ReactPointerEvent<SVGSVGElement>) => {
       const drag = dragRef.current;
       dragRef.current = null;
-      setSnapGuides([]);
+      setActiveDragKind(null);
+      setSnapGuides((prev) => (prev.length === 0 ? prev : []));
       setConnectPreview(null);
       setSnapTarget(null);
       setDuplicateGhosts([]);
       setMarqueeRect(null);
       setHoveredSubgraphDrop(null);
+      // Clear any direct DOM drag transforms applied to overlay node boxes.
+      if (overlaySvgRef.current) {
+        for (const g of overlaySvgRef.current.querySelectorAll<SVGGElement>("[data-overlay-node][transform]")) {
+          g.removeAttribute("transform");
+        }
+      }
       if (!drag || !geometry) return;
 
-      const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, geometry.viewBox);
+      const activeViewBox = drag.kind === "moveNodes" ? drag.baseGeometry.viewBox : geometry.viewBox;
+      const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, activeViewBox);
 
       if (drag.kind === "moveNodes" && drag.moved) {
         if (drag.duplicateOnDrop) {
@@ -2542,7 +2582,13 @@ export function MermaidVisualEditor({
             nextLayout.nodes[id] = [prev[0] + drag.lastDx, prev[1] + drag.lastDy];
           }
         }
-        commitSource(writeMermaidLayout(source, nextLayout));
+        const nextSource = writeMermaidLayout(source, nextLayout);
+        const svg = getActiveSvg();
+        if (svg) {
+          applyMermaidLayoutToSvg(svg, nextSource);
+          setGeometry(extractSvgGeometry(svg, nextSource));
+        }
+        commitSource(nextSource);
         return;
       }
 
@@ -2670,7 +2716,13 @@ export function MermaidVisualEditor({
             },
           },
         };
-        commitSource(writeMermaidLayout(source, nextLayout));
+        const nextSource = writeMermaidLayout(source, nextLayout);
+        const svg = getActiveSvg();
+        if (svg) {
+          applyMermaidLayoutToSvg(svg, nextSource);
+          setGeometry(extractSvgGeometry(svg, nextSource));
+        }
+        commitSource(nextSource);
         return;
       }
 
@@ -2687,7 +2739,7 @@ export function MermaidVisualEditor({
         }
       }
     },
-    [commitSource, defaultEdgeRoute, flowchart, geometry, source, spawnConnectedNodeAt],
+    [commitSource, defaultEdgeRoute, flowchart, geometry, getActiveSvg, source, spawnConnectedNodeAt],
   );
 
   const handleOverlayContextMenu = useCallback(
@@ -4083,7 +4135,11 @@ export function MermaidVisualEditor({
 
   const renderCanvasContent = (hostRef: React.RefObject<HTMLDivElement | null>, inExpanded: boolean) => {
     const showOverlay = isVisualActive && kind.mode === "flowchart" && Boolean(geometry) && Boolean(mermaidMarkup);
-    const naturalWidth = mermaidWidth && mermaidWidth > 0 ? Number(mermaidWidth.toFixed(2)) : undefined;
+    const liveLayoutWidth =
+      shouldApplyMermaidLayout(source) && geometry && geometry.viewBox.width > 0
+        ? geometry.viewBox.width
+        : mermaidWidth;
+    const naturalWidth = liveLayoutWidth && liveLayoutWidth > 0 ? Number(liveLayoutWidth.toFixed(2)) : undefined;
     const stageStyle: CSSProperties | undefined =
       naturalWidth || zoom !== 1 || pan.x !== 0 || pan.y !== 0
         ? ({
@@ -4235,7 +4291,8 @@ export function MermaidVisualEditor({
                 {geometry.nodes.map((node) => {
                   const isSelected = activeSelectedNodeIds.includes(node.id);
                   const isSnapTarget = snapTarget?.nodeId === node.id;
-                  const showPorts = isSelected || hoveredNodeId === node.id || isSnapTarget;
+                  const showPorts =
+                    activeDragKind !== "moveNodes" && (isSelected || hoveredNodeId === node.id || isSnapTarget);
                   const ports: Array<{ side: EdgePortSide; x: number; y: number }> = (
                     ["n", "e", "s", "w"] as const
                   ).map((side) => {
@@ -4245,7 +4302,10 @@ export function MermaidVisualEditor({
                   return (
                     <g
                       key={node.id}
-                      onPointerEnter={() => setHoveredNodeId(node.id)}
+                      data-overlay-node={node.id}
+                      onPointerEnter={() => {
+                        if (!activeDragKind) setHoveredNodeId(node.id);
+                      }}
                       onPointerLeave={() => {
                         setHoveredNodeId((prev) => (prev === node.id ? null : prev));
                         setHoveredPort((prev) => (prev?.nodeId === node.id ? null : prev));
@@ -4302,7 +4362,7 @@ export function MermaidVisualEditor({
 
                 {/* Selected edge soft halo + hollow endpoint grips + track/bend handle rendered above node ports */}
                 {geometry.edges.map((edge) => {
-                  if (selectedEdgeIndex !== edge.index) return null;
+                  if (selectedEdgeIndex !== edge.index || activeDragKind === "bendEdge") return null;
                   return (
                     <g key={`selected-edge-${edge.index}`}>
                       <path d={edge.pathD} transform={edge.pathTransform} className={styles.edgeSelectedPath} />

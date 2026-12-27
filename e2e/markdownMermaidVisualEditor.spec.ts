@@ -114,19 +114,35 @@ test("flowchart Phase 1 & Phase 2 visual editing in Live Preview and layout sync
   await edgeInspector.getByRole("button", { name: "Green", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("linkStyle 0 stroke:#16a34a");
 
-  // Phase 2: drag DB node to a custom position -> writes %% openidea-layout:
+  // Phase 2: drag DB node to a custom position -> viewBox stays frozen mid-drag, overlay tracks node in lockstep,
+  // and dropping preserves the exact same mounted <svg> DOM element (zero teardown/flicker) while writing %% openidea-layout:
   const hitDB = overlay.locator('[data-hit-node="DB"]');
   const dbBox = await hitDB.boundingBox();
   expect(dbBox).not.toBeNull();
   const startX = dbBox!.x + dbBox!.width / 2;
   const startY = dbBox!.y + dbBox!.height / 2;
+  const initialViewBox = await preview.locator("[data-md-mermaid-preview] svg").getAttribute("viewBox");
+  await preview.locator("[data-md-mermaid-preview] svg").evaluate((svg) => {
+    (window as unknown as { __openideaDraggedSvg?: Element }).__openideaDraggedSvg = svg;
+  });
+
   await page.mouse.move(startX, startY);
   await page.mouse.down();
   await page.mouse.move(startX + 48, startY + 36, { steps: 6 });
+
+  // Mid-drag: viewBox must remain completely stable (no coordinate feedback oscillation) and overlay selection box follows the node.
+  expect(await preview.locator("[data-md-mermaid-preview] svg").getAttribute("viewBox")).toBe(initialViewBox);
+  expect(await overlay.locator('[data-overlay-node="DB"]').getAttribute("transform")).toMatch(/^translate\(/);
+
   await page.mouse.up();
 
   await expect.poll(() => readMarkdownDoc(page)).toContain("%% openidea-layout:");
   await expect(preview.getByText("Custom layout", { exact: true })).toBeVisible();
+  // Post-drop: pure layout update keeps the exact same mounted <svg> node without dangerouslySetInnerHTML flicker.
+  const sameSvgAfterDrop = await preview
+    .locator("[data-md-mermaid-preview] svg")
+    .evaluate((svg) => (window as unknown as { __openideaDraggedSvg?: Element }).__openideaDraggedSvg === svg);
+  expect(sameSvgAfterDrop).toBe(true);
 
   // Switch to Preview Only and confirm the same custom layout offset is applied inside Preview Only SVG!
   await page.getByRole("button", { name: "Preview Only", exact: true }).click();
