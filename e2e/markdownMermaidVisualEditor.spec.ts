@@ -642,4 +642,22 @@ test("renders visible Thick/Dashed Arrow, Circle, and Cross markers cleanly outs
   await page.mouse.click(vpBox.x + 8, vpBox.y + 8);
   await expect(visual.locator('[data-mermaid-inspector="node"]')).toHaveCount(0);
   await expect(visual).toHaveAttribute("data-edit-mode", "inline");
+
+  // Entering diagram edit mode moves keyboard focus off the surrounding Markdown editor so typing never edits outside text
+  await page.locator("[data-markdown-rich-editor] h1").first().click();
+  await expect(visual).toHaveAttribute("data-edit-mode", "reading");
+  await visual.hover();
+  await visual.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(visual).toHaveAttribute("data-edit-mode", "inline");
+  await page.keyboard.type("SHOULD_NOT_LEAK");
+  await expect(page.locator("[data-markdown-rich-editor] h1").first()).toHaveText("Stadium Arrows");
+  await expect.poll(() => readMarkdownDoc(page)).not.toContain("SHOULD_NOT_LEAK");
+
+  // Selecting node N1 and typing immediately triggers Type-to-Edit inside the canvas instead of editing Markdown outside
+  await overlay.locator('[data-hit-node="N1"]').click();
+  await page.keyboard.type("Gateway");
+  const typedInput = visual.getByLabel("Diagram label");
+  await expect(typedInput).toBeVisible();
+  await expect(typedInput).toHaveValue("Gateway");
+  await expect(page.locator("[data-markdown-rich-editor] h1").first()).toHaveText("Stadium Arrows");
 });

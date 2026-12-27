@@ -574,10 +574,34 @@ export function MermaidVisualEditor({
   const clipboardRef = useRef<CopiedFlowchartClipboard | null>(null);
   const [hasCopiedNodes, setHasCopiedNodes] = useState(false);
   const expandedCloseFocusRef = useRef<HTMLDivElement>(null);
+  const expandedDialogRef = useRef<HTMLDivElement>(null);
 
   // Keep SVG markup object reference stable so React never remounts `<svg>` across debounce/error states.
   const mermaidMarkup = useMemo(() => (mermaidSvg ? { __html: mermaidSvg } : undefined), [mermaidSvg]);
   const isVisualActive = editable && (inlineEditing || expanded);
+
+  const focusCanvasRoot = useCallback(() => {
+    const target = expanded ? expandedDialogRef.current : expandedCloseFocusRef.current;
+    if (!target) return;
+    // Blur any surrounding ProseMirror contentEditable and clear its text caret so keystrokes never leak into Markdown outside.
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== target && !target.contains(active) && active.isContentEditable) {
+      active.blur();
+    }
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      const anchor = sel.anchorNode;
+      if (anchor && !target.contains(anchor)) {
+        sel.removeAllRanges();
+      }
+    }
+    target.focus({ preventScroll: true });
+  }, [expanded]);
+
+  useEffect(() => {
+    if (!isVisualActive) return;
+    focusCanvasRoot();
+  }, [expanded, focusCanvasRoot, inlineEditing, isVisualActive]);
 
   const getActiveSvg = useCallback((): SVGSVGElement | null => {
     const host = expanded ? expandedSvgHostRef.current : inlineSvgHostRef.current;
@@ -763,7 +787,8 @@ export function MermaidVisualEditor({
   const cancelInlineLabel = useCallback(() => {
     inlineLabelActiveRef.current = null;
     setInlineLabel(null);
-  }, []);
+    if (!pendingOutsideExitRef.current) focusCanvasRoot();
+  }, [focusCanvasRoot]);
 
   const commitInlineLabel = useCallback(() => {
     const active = inlineLabelActiveRef.current;
@@ -778,7 +803,8 @@ export function MermaidVisualEditor({
       commitSource(renameFlowchartSubgraph(source, target.id, draft));
     }
     setInlineLabel(null);
-  }, [commitSource, source]);
+    if (!pendingOutsideExitRef.current) focusCanvasRoot();
+  }, [commitSource, focusCanvasRoot, source]);
 
   useEffect(() => {
     commitInlineLabelRef.current = commitInlineLabel;
@@ -871,12 +897,16 @@ export function MermaidVisualEditor({
       if (shapePrompt && !target?.closest("[data-mermaid-shape-prompt]")) {
         setShapePrompt(null);
       }
-      if (!inlineLabelActiveRef.current) return;
-      if (target?.closest("[data-mermaid-inline-label]")) return;
-      commitInlineLabel();
-      justCommittedInlineLabelRef.current = Boolean(target?.closest("[data-mermaid-overlay]"));
+      if (inlineLabelActiveRef.current && !target?.closest("[data-mermaid-inline-label]")) {
+        commitInlineLabel();
+        justCommittedInlineLabelRef.current = Boolean(target?.closest("[data-mermaid-overlay]"));
+      }
+      // On macOS WebKit, clicking buttons or SVG elements does not move DOM focus off ProseMirror; keep focus inside the canvas.
+      if (isVisualActive && !target?.closest("input, textarea, select")) {
+        focusCanvasRoot();
+      }
     },
-    [commitInlineLabel, contextMenu, shapeMenuOpen, shapePrompt],
+    [commitInlineLabel, contextMenu, focusCanvasRoot, isVisualActive, shapeMenuOpen, shapePrompt],
   );
 
   /** Spawns a connected child node at `dropSvg` (keeping existing nodes pinned, defaulting to rounded Elbow route) and immediately opens inline label editing. */
@@ -1253,35 +1283,27 @@ export function MermaidVisualEditor({
       }
 
       if ((e.key === "Backspace" || e.key === "Delete") && isVisualActive) {
+        e.preventDefault();
+        e.stopPropagation();
         if (selectedNodeIds.length > 0 || selectedEdgeIndex !== null || selectedItemId) {
-          e.preventDefault();
-          e.stopPropagation();
           handleDeleteSelection();
-          return;
         }
+        return;
       }
 
-      // Lucidchart Type-to-Edit: typing a printable character while 1 node or 1 edge is selected edits its label immediately.
-      if (
-        isVisualActive &&
-        kind.mode === "flowchart" &&
-        !inlineLabel &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        e.key.length === 1 &&
-        e.key !== " "
-      ) {
-        if (activeSelectedNodeIds.length === 1) {
-          e.preventDefault();
-          e.stopPropagation();
-          openInlineLabelForNode(activeSelectedNodeIds[0]!, { seedDraft: e.key, selectAll: false });
-          return;
-        }
-        if (activeSelectedEdgeIndex !== null) {
-          e.preventDefault();
-          e.stopPropagation();
-          openInlineLabelForEdge(activeSelectedEdgeIndex, { seedDraft: e.key, selectAll: false });
+      // Lucidchart Type-to-Edit: typing a printable character while 1 node or 1 edge is selected edits its label immediately;
+      // otherwise absorb printable keys so typing in diagram edit mode never leaks into the surrounding Markdown editor.
+      if (isVisualActive && !inlineLabel && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (kind.mode === "flowchart" && e.key !== " ") {
+          if (activeSelectedNodeIds.length === 1) {
+            openInlineLabelForNode(activeSelectedNodeIds[0]!, { seedDraft: e.key, selectAll: false });
+            return;
+          }
+          if (activeSelectedEdgeIndex !== null) {
+            openInlineLabelForEdge(activeSelectedEdgeIndex, { seedDraft: e.key, selectAll: false });
+          }
         }
       }
     },
@@ -3390,6 +3412,7 @@ export function MermaidVisualEditor({
             }}
           >
             <div
+              ref={expandedDialogRef}
               className={styles.expandedDialog}
               role="dialog"
               aria-modal="true"
