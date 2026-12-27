@@ -482,7 +482,6 @@
   color: var(--fg-secondary);
   font-family: var(--font-ui);
   font-size: 11px;
-  cursor: pointer;
 }
 
 .mermaidStarterChip:hover {

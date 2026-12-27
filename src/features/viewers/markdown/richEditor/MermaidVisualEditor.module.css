@@ -90,7 +90,6 @@
   font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
-  cursor: pointer;
 }
 
 .toolBtn:hover:not(:disabled) {
@@ -140,7 +139,6 @@
   border-radius: var(--radius-small);
   background: transparent;
   color: var(--fg-secondary);
-  cursor: pointer;
 }
 
 .iconBtn:hover:not(:disabled) {
@@ -292,7 +290,6 @@
   stroke: transparent;
   stroke-width: 2;
   pointer-events: stroke;
-  cursor: pointer;
 }
 
 .subgraphDropTarget {
@@ -307,7 +304,6 @@
   fill: none;
   stroke: transparent;
   stroke-width: 14;
-  cursor: pointer;
 }
 
 .edgeSelectedPath {
@@ -435,7 +431,7 @@
   z-index: 12;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
@@ -460,7 +456,7 @@
 .contextMenuItem {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   width: 100%;
   padding: 5px 8px;
   border: none;
@@ -469,7 +465,6 @@
   color: var(--fg);
   font-size: 12px;
   text-align: left;
-  cursor: pointer;
 }
 
 .contextMenuItem:hover {
@@ -638,7 +633,7 @@
   z-index: 25;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 8px;
   max-height: min(360px, 60vh);
   overflow-y: auto;
@@ -651,7 +646,7 @@
 .shapeGroup {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .shapeGroupTitle {
@@ -667,7 +662,7 @@
 .shapeGrid {
   display: grid;
   grid-template-columns: repeat(7, 30px);
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .shapeMenuUp {
@@ -766,7 +761,6 @@
   border-radius: var(--radius-small);
   background: var(--bg-elev);
   color: var(--fg-secondary);
-  cursor: pointer;
 }
 
 .shapeBtn:hover {
@@ -793,7 +787,6 @@
   border: 2px solid var(--swatch-stroke, var(--border-strong));
   border-radius: 50%;
   background: var(--swatch-fill, var(--bg-elev));
-  cursor: pointer;
 }
 
 .swatchBtn[aria-pressed="true"] {
@@ -812,7 +805,6 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-small);
   background: transparent;
-  cursor: pointer;
 }
 
 /* Structured & Fallback item quick-editor bar */
@@ -838,7 +830,6 @@
   color: var(--fg);
   font-family: var(--font-ui);
   font-size: 11px;
-  cursor: pointer;
 }
 
 .itemChip:hover {
@@ -946,7 +937,6 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--fg-secondary);
-  cursor: pointer;
 }
 
 .railBtn:hover {
@@ -973,7 +963,7 @@
 .railShapesFlyout {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 8px;
   max-height: min(440px, 70vh);
   overflow-y: auto;
