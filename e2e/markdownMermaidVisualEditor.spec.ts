@@ -73,9 +73,11 @@ test("flowchart Phase 1 & Phase 2 visual editing in Live Preview and layout sync
   await nodeInspector.getByRole("menuitemradio", { name: "Diamond", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("Auth{Auth Service}");
 
+  await nodeInspector.getByRole("button", { name: "Fill color", exact: true }).click();
   await nodeInspector.getByRole("button", { name: "Blue", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("style Auth fill:#dbeafe,stroke:#2563eb,color:#1e3a8a");
 
+  await nodeInspector.getByRole("button", { name: "Border style", exact: true }).click();
   await nodeInspector.getByRole("button", { name: "Dashed", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("stroke-dasharray:5 5");
 
@@ -98,14 +100,17 @@ test("flowchart Phase 1 & Phase 2 visual editing in Live Preview and layout sync
   await reopenedInput.press("Escape");
   await expect(reopenedInput).toHaveCount(0);
 
-  // Select edge 0 -> Thick + Both + Green + Label
+  // Select edge 0 -> Thick + Both + Green via compact Lucidchart popovers
   await overlay.locator('[data-hit-edge="0"]').click({ force: true });
   const edgeInspector = preview.getByRole("region", { name: "Edge properties" });
   await expect(edgeInspector).toBeVisible();
+  await edgeInspector.getByRole("button", { name: "Line style", exact: true }).click();
   await edgeInspector.getByRole("button", { name: "Thick", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("==>");
+  await edgeInspector.getByRole("button", { name: "Arrowhead", exact: true }).click();
   await edgeInspector.getByRole("button", { name: "Both", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("<==>");
+  await edgeInspector.getByRole("button", { name: "Line color", exact: true }).click();
   await edgeInspector.getByRole("button", { name: "Green", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("linkStyle 0 stroke:#16a34a");
 
@@ -169,6 +174,7 @@ test("Expanded Focus Canvas provides shape palette, pan/zoom, and live source dr
   await expect(dialog.locator("[data-mermaid-viewport-hud]")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Zoom to fit", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Zoom to fit", exact: true }).click();
+  await shapesRail.getByRole("button", { name: "Insert shape", exact: true }).click();
   await shapesRail.getByRole("button", { name: "Hexagon", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("C{{New node}}");
   await expect(
@@ -380,8 +386,10 @@ test("supports modeless hover-port connecting without moving nodes, Straight/Elb
   expect(Math.abs(relYAfter - relYBefore)).toBeLessThanOrEqual(4);
 
   // 2. Switch Route to Straight then Elbow -> verify actual rendered SVG path uses rounded orthogonal segments, pulls back for arrowhead visibility, and selected-edge halo is never dashed
+  await edgeInspector.getByRole("button", { name: "Route", exact: true }).click();
   await edgeInspector.getByRole("button", { name: "Straight", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain('"route":"straight"');
+  await edgeInspector.getByRole("button", { name: "Route", exact: true }).click();
   await edgeInspector.getByRole("button", { name: "Elbow", exact: true }).click();
   await expect
     .poll(() => visual.locator("[data-md-mermaid-preview] svg path.flowchart-link").last().getAttribute("d"))
@@ -611,7 +619,9 @@ test("renders visible Thick/Dashed Arrow, Circle, and Cross markers cleanly outs
 
   const edgeInspector = visual.locator('[data-mermaid-inspector="edge"]');
   await expect(edgeInspector).toBeVisible();
+  await edgeInspector.getByRole("button", { name: "Line style", exact: true }).click();
   await edgeInspector.getByRole("button", { name: "Dashed", exact: true }).click();
+  await edgeInspector.getByRole("button", { name: "Arrowhead", exact: true }).click();
   await edgeInspector.getByRole("button", { name: "Cross", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("N1 -.-x Req");
   await expect(visual.getByRole("alert")).toHaveCount(0);
@@ -619,6 +629,7 @@ test("renders visible Thick/Dashed Arrow, Circle, and Cross markers cleanly outs
     .poll(() => visual.locator("[data-md-mermaid-preview] svg path.flowchart-link").first().getAttribute("marker-end"))
     .toContain("crossEnd");
 
+  await edgeInspector.getByRole("button", { name: "Arrowhead", exact: true }).click();
   await edgeInspector.getByRole("button", { name: "Circle", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).toContain("N1 -.-o Req");
   await expect(visual.getByRole("alert")).toHaveCount(0);
@@ -660,4 +671,100 @@ test("renders visible Thick/Dashed Arrow, Circle, and Cross markers cleanly outs
   await expect(typedInput).toBeVisible();
   await expect(typedInput).toHaveValue("Gateway");
   await expect(page.locator("[data-markdown-rich-editor] h1").first()).toHaveText("Stadium Arrows");
+});
+
+test("supports floating Text toolbar, Text Box (T), Left Rail flyouts, and Mermaid v12 extended shapes in real Mermaid", async ({
+  workbench: page,
+}) => {
+  const doc = [
+    "# Lucidchart Toolbars",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A[Hello World] --> B[Service]",
+    "```",
+    "",
+  ].join("\n");
+
+  await openMarkdownDoc(page, doc);
+  await page.getByRole("button", { name: "Live Preview", exact: true }).click();
+
+  const visual = page.locator("[data-mermaid-visual-editor]").first();
+  await expect(visual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+  await visual.hover();
+  await visual.getByRole("button", { name: "Edit", exact: true }).click();
+
+  const overlay = visual.locator("[data-mermaid-overlay]");
+  await expect(overlay).toBeVisible();
+
+  // 1. Add Text Box (`T`) -> borderless node with fill:none,stroke:none
+  await visual.getByRole("button", { name: "Add text", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain("style C fill:none,stroke:none");
+  const textBoxInput = visual.getByLabel("Diagram label");
+  await expect(textBoxInput).toBeVisible();
+  await textBoxInput.fill("Annotation");
+  await textBoxInput.press("Meta+Enter");
+  await expect.poll(() => readMarkdownDoc(page)).toContain("C[Annotation]");
+
+  // 2. Double-click A -> floating Text formatting toolbar appears -> style Font, Size, Align left, and wrap substring in <b>
+  await overlay.locator('[data-hit-node="A"]').dblclick();
+  const labelInput = visual.getByLabel("Diagram label");
+  const textToolbar = visual.locator("[data-mermaid-text-toolbar]");
+  await expect(textToolbar).toBeVisible();
+
+  await textToolbar.getByLabel("Font", { exact: true }).selectOption("serif");
+  await textToolbar.getByLabel("Font size", { exact: true }).selectOption("18px");
+  await textToolbar.getByRole("button", { name: "Align left", exact: true }).click();
+  await textToolbar.getByRole("button", { name: "Text color: Blue", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain("font-family:serif");
+  await expect.poll(() => readMarkdownDoc(page)).toContain("font-size:18px");
+  await expect.poll(() => readMarkdownDoc(page)).toContain("text-align:left");
+
+  // Select "World" substring and click Bold -> wraps only "World" in <b>World</b>
+  await labelInput.evaluate((el) => {
+    const ta = el as HTMLTextAreaElement;
+    ta.focus();
+    ta.setSelectionRange(6, 11);
+  });
+  await textToolbar.getByRole("button", { name: "Bold", exact: true }).click();
+  await expect(labelInput).toHaveValue("Hello <b>World</b>");
+  await labelInput.press("Meta+Enter");
+  await expect.poll(() => readMarkdownDoc(page)).toContain('A["Hello <b>World</b>"]');
+
+  // Verify real Mermaid v12 rendered SVG applies text-align:left onto foreignObject > div and renders <b>World</b>
+  await expect
+    .poll(() =>
+      visual.locator("[data-md-mermaid-preview] svg").evaluate((svg) => {
+        const nodeA = svg.querySelector('g.node[id*="-flowchart-A-"]');
+        const foDiv = nodeA?.querySelector<HTMLElement>("foreignObject > div");
+        const bold = nodeA?.querySelector("b");
+        return {
+          textAlign: foDiv?.style.textAlign ?? "",
+          boldText: bold?.textContent ?? "",
+        };
+      }),
+    )
+    .toEqual({ textAlign: "left", boldText: "World" });
+
+  // 3. Open Expanded Focus Canvas -> Left Rail Shapes flyout has grouped Standard/Flowchart/System -> insert Cloud & Document (Mermaid v12 @{ shape })
+  await visual.getByRole("button", { name: "Expand diagram", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Mermaid visual editor" });
+  const shapesRail = dialog.getByRole("region", { name: "Shapes" });
+  await shapesRail.getByRole("button", { name: "Insert shape", exact: true }).click();
+  await shapesRail.getByRole("button", { name: "Cloud", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain('D@{ shape: cloud, label: "New node" }');
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+
+  // Convert Cloud node D to Document via grouped Change shape dropdown
+  const nodeInspector = dialog.getByRole("region", { name: "Node properties" });
+  await nodeInspector.getByRole("button", { name: "Change shape", exact: true }).click();
+  await nodeInspector.getByRole("menuitemradio", { name: "Document", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain('D@{ shape: doc, label: "New node" }');
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+
+  // Left Rail Line flyout switches default route
+  await shapesRail.getByRole("button", { name: "Default line route", exact: true }).click();
+  await shapesRail.getByRole("menuitemradio", { name: "Curved", exact: true }).click();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 });

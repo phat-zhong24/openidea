@@ -12,6 +12,7 @@ import {
   nearestPortSide,
   parseViewBox,
   portPointOfBox,
+  syncMermaidNodeTextAlignment,
   type SvgNodeGeometry,
 } from "./mermaidLayout";
 import { renderMermaidIn, renderMermaidSvg, resetMermaidForTests } from "./mermaid";
@@ -434,5 +435,28 @@ describe("mermaid.ts integration with %% openidea-layout:", () => {
     const d = svg.querySelector<SVGPathElement>("path.flowchart-link")!.getAttribute("d")!;
     // Stadium bottom edge is 80 + 31.5 = 111.5; with pointEnd overhang=4 + strokeHalf=0.5 -> path ends at 116.0 (strictly outside 111.5, NOT buried at 104.5!)
     expect(d).toMatch(/L 150\.0 116\.0$/);
+  });
+
+  it("forwards Mermaid text-align node styles onto foreignObject label wrappers", () => {
+    const svg = parseSvgEl(
+      [
+        `<svg viewBox="0 0 240 120" width="240" height="120">`,
+        `<g class="nodes">`,
+        `  <g class="node" id="flowchart-A-0" data-id="A" transform="translate(80, 60)">`,
+        `    <rect x="-50" y="-20" width="100" height="40"/>`,
+        `    <g class="label" style="text-align: left !important"><foreignObject width="90" height="30"><div><span class="nodeLabel"><p>Line 1</p></span></div></foreignObject></g>`,
+        `  </g>`,
+        `</g>`,
+        `</svg>`,
+      ].join(""),
+    );
+
+    syncMermaidNodeTextAlignment(svg);
+
+    const wrapper = svg.querySelector<HTMLElement>("foreignObject > div")!;
+    const p = svg.querySelector<HTMLElement>("foreignObject p")!;
+    expect(wrapper.style.textAlign).toBe("left");
+    expect(wrapper.style.display).toBe("block");
+    expect(p.style.textAlign).toBe("left");
   });
 });

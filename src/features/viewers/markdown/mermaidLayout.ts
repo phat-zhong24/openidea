@@ -728,6 +728,28 @@ function matchEdgeLabelsToPaths(
 }
 
 /**
+ * Forwards `text-align: left|center|right` from Mermaid node `<g class="label" style="...">`
+ * onto its `<foreignObject> > <div>` container (which Mermaid hard-codes to `text-align: center`).
+ */
+export function syncMermaidNodeTextAlignment(svg: SVGSVGElement): void {
+  for (const g of svg.querySelectorAll<SVGGElement>("g.node g.label")) {
+    const style = g.getAttribute("style") ?? "";
+    const m = style.match(/text-align\s*:\s*(left|center|right)/i);
+    if (!m) continue;
+    const align = m[1]!.toLowerCase();
+    const div = g.querySelector<HTMLElement>("foreignObject > div");
+    if (div) {
+      div.style.display = "block";
+      div.style.width = "100%";
+      div.style.textAlign = align;
+    }
+    for (const child of g.querySelectorAll<HTMLElement>("foreignObject p, foreignObject .nodeLabel")) {
+      child.style.textAlign = align;
+    }
+  }
+}
+
+/**
  * Applies `%% openidea-layout:` offsets (relative node offsets, pinned absolute node positions,
  * and custom edge routes/bends/ports) to a rendered Mermaid flowchart SVG in place.
  * Idempotent across repeated calls.
@@ -737,6 +759,7 @@ export function applyMermaidLayoutToSvg(
   source: string,
   layoutOverride?: MermaidLayoutData,
 ): boolean {
+  syncMermaidNodeTextAlignment(svg);
   const layout = layoutOverride ?? parseMermaidLayout(source);
   const hasPos = Boolean(layout.pos && Object.keys(layout.pos).length > 0);
   const hasOverrides =

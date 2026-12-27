@@ -13,7 +13,7 @@ import { localSvg } from "./localSvg";
 import { reid } from "./svgIds";
 import { svgElementSize } from "@/ui/svgSize";
 import { hostDrawing, hostedSvg, INLINE_DRAWING_MAX_WIDTH } from "./diagramHost";
-import { applyMermaidLayoutToSvg, shouldApplyMermaidLayout } from "./mermaidLayout";
+import { applyMermaidLayoutToSvg, shouldApplyMermaidLayout, syncMermaidNodeTextAlignment } from "./mermaidLayout";
 import { calibrateFrame, loadMermaidRealm, type MermaidRealm } from "./mermaidRealm";
 import { clearMermaidLayout } from "./mermaidVisualModel";
 
@@ -277,8 +277,11 @@ function show(block: HTMLElement, result: Result | null, stale?: Node, source?: 
       label.style.position = "static";
     }
     svg = drawing.querySelector("svg");
-    if (svg && source && shouldApplyMermaidLayout(source)) {
-      applyMermaidLayoutToSvg(svg, source);
+    if (svg) {
+      syncMermaidNodeTextAlignment(svg);
+      if (source && shouldApplyMermaidLayout(source)) {
+        applyMermaidLayoutToSvg(svg, source);
+      }
     }
     out.append(hostDrawing(drawing));
     block.setAttribute(RENDERED_ATTR, "ok");
@@ -341,8 +344,11 @@ export async function renderMermaidSvg(
     label.style.position = "static";
   }
   const svgEl = frag.querySelector("svg");
-  if (svgEl && shouldApplyMermaidLayout(trimmed)) {
-    applyMermaidLayoutToSvg(svgEl, trimmed);
+  if (svgEl) {
+    syncMermaidNodeTextAlignment(svgEl);
+    if (shouldApplyMermaidLayout(trimmed)) {
+      applyMermaidLayoutToSvg(svgEl, trimmed);
+    }
   }
   const size = svgEl ? svgElementSize(svgEl) : null;
   const box = document.createElement("div");

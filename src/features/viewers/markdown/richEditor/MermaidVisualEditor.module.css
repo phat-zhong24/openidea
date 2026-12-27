@@ -8,10 +8,18 @@
 }
 
 .root[data-edit-mode="inline"] {
+  z-index: 8;
   border: 1px solid var(--accent);
   border-radius: var(--radius-control);
   background: var(--bg-editor, var(--bg-app));
-  overflow: hidden;
+}
+
+.root[data-edit-mode="inline"] > .toolbar {
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+
+.root[data-edit-mode="inline"] > .inspector {
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
 }
 
 /* Hover quick-action pill in Reading state */
@@ -370,6 +378,13 @@
   pointer-events: none;
 }
 
+.elbowPillHandle {
+  fill: var(--accent);
+  stroke: var(--bg-popup);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
 .bendHandleX {
   cursor: ew-resize;
 }
@@ -568,15 +583,39 @@
 .shapeMenu {
   position: absolute;
   left: 0;
-  z-index: 20;
-  display: grid;
-  grid-template-columns: repeat(3, 28px);
-  gap: 4px;
-  padding: 6px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  max-height: 320px;
+  overflow-y: auto;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
   background: var(--bg-popup);
-  box-shadow: var(--shadow-popup, 0 6px 20px color-mix(in srgb, var(--fg-strong) 16%, transparent));
+  box-shadow: var(--shadow-popup, 0 8px 24px color-mix(in srgb, var(--fg-strong) 16%, transparent));
+}
+
+.shapeGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shapeGroupTitle {
+  color: var(--fg-muted);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0 2px;
+}
+
+.shapeGrid {
+  display: grid;
+  grid-template-columns: repeat(6, 30px);
+  gap: 4px;
 }
 
 .shapeMenuUp {
@@ -585,6 +624,69 @@
 
 .shapeMenuDown {
   top: calc(100% + 6px);
+}
+
+.swatchTrigger {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.fillDotPreview {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid var(--swatch-stroke, var(--border-strong));
+  background: var(--swatch-fill, var(--bg-elev));
+}
+
+.borderRingPreview {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 3px solid var(--swatch-stroke, var(--fg-secondary));
+  background: transparent;
+}
+
+.popoverPanel {
+  position: absolute;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-popup);
+  box-shadow: var(--shadow-popup, 0 6px 20px color-mix(in srgb, var(--fg-strong) 16%, transparent));
+  white-space: nowrap;
+}
+
+.popoverPanelRow {
+  flex-wrap: nowrap;
+}
+
+.textTriggerGlyph {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.textFormatBtn {
+  font-size: 12px;
+  font-family: var(--font-ui);
+}
+
+.textUnderlineGlyph {
+  text-decoration: underline;
+}
+
+.textStrikeGlyph {
+  text-decoration: line-through;
 }
 
 .inspectorSection {
@@ -765,23 +867,76 @@
 }
 
 .paletteRail {
+  position: relative;
+  z-index: 18;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   padding: var(--space-2) var(--space-1-5);
   border-right: 1px solid var(--border);
   background: var(--bg-elev);
 }
 
-.paletteTitle {
-  color: var(--fg-muted);
-  font-family: var(--font-ui);
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-bottom: var(--space-0-5);
+.railItemWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.railBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+
+.railBtn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.railBtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.railFlyout {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 8px);
+  z-index: 25;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-popup);
+  box-shadow: var(--shadow-popup, 0 8px 24px color-mix(in srgb, var(--fg-strong) 16%, transparent));
+}
+
+.railShapesFlyout {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  max-height: min(440px, 70vh);
+  overflow-y: auto;
+}
+
+.railMenuList {
+  display: flex;
+  flex-direction: column;
+  min-width: 132px;
+  padding: 4px;
+}
+
+.railMenuItemActive {
+  background: var(--bg-selected);
+  color: var(--fg-strong);
 }
 
 .paletteSep {

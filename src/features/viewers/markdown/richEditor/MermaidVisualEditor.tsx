@@ -50,7 +50,10 @@ import {
   type SvgRect,
 } from "../mermaidLayout";
 import {
+  BASIC_FLOWCHART_SHAPES,
+  EXTENDED_FLOWCHART_SHAPES,
   FLOWCHART_SHAPES,
+  SYSTEM_FLOWCHART_SHAPES,
   addFlowchartEdge,
   addFlowchartNode,
   addStructuredItem,
@@ -81,6 +84,7 @@ import {
   setFlowchartEdgeStyle,
   setFlowchartNodeShape,
   setFlowchartNodeStyle,
+  toggleInlineLabelTag,
   wrapNodesInSubgraph,
   writeMermaidLayout,
   type EdgePortSide,
@@ -90,6 +94,7 @@ import {
   type FlowchartEdgeLineStyle,
   type FlowchartNodeShape,
   type FlowchartNodeStyle,
+  type FlowchartTextAlign,
 } from "../mermaidVisualModel";
 import styles from "./MermaidVisualEditor.module.css";
 
@@ -134,6 +139,216 @@ const EDGE_COLOR_PRESETS: readonly { id: string; label: string; stroke?: string 
   { id: "purple", label: "Purple", stroke: "#9333ea" },
 ];
 
+const TEXT_COLOR_PRESETS: readonly { id: string; label: string; color?: string }[] = [
+  { id: "default", label: "Default color" },
+  { id: "slate", label: "Slate", color: "#0f172a" },
+  { id: "blue", label: "Blue", color: "#1d4ed8" },
+  { id: "green", label: "Green", color: "#15803d" },
+  { id: "amber", label: "Amber", color: "#b45309" },
+  { id: "rose", label: "Rose", color: "#be123c" },
+  { id: "purple", label: "Purple", color: "#7e22ce" },
+];
+
+const FONT_FAMILIES: readonly { id: string; label: string; value?: string }[] = [
+  { id: "default", label: "Default" },
+  { id: "sans", label: "Sans", value: "sans-serif" },
+  { id: "serif", label: "Serif", value: "serif" },
+  { id: "mono", label: "Mono", value: "monospace" },
+];
+
+const FONT_SIZES: readonly { id: string; value?: string }[] = [
+  { id: "default" },
+  { id: "11px", value: "11px" },
+  { id: "13px", value: "13px" },
+  { id: "15px", value: "15px" },
+  { id: "18px", value: "18px" },
+  { id: "22px", value: "22px" },
+];
+
+const TEXT_ALIGNMENTS: readonly { id: FlowchartTextAlign; label: string }[] = [
+  { id: "left", label: "Align left" },
+  { id: "center", label: "Align center" },
+  { id: "right", label: "Align right" },
+];
+
+function RouteGlyph({ route }: { route: EdgeRouteStyle }) {
+  switch (route) {
+    case "straight":
+      return (
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <line x1="2" y1="12" x2="11" y2="3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          <polyline points="7,3 11,3 11,7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      );
+    case "curved":
+      return (
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <path d="M 2 12 Q 11 11 11 3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          <polyline
+            points="8.5,5.5 11,3 13,5.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case "elbow":
+      return (
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <path
+            d="M 2 11 H 7 V 3 H 11.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <polyline
+            points="9.5,1.2 12,3 9.5,4.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    default:
+      return (
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <path d="M 2 10 C 6 10 8 4 12 4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          <polyline
+            points="9.5,2.2 12,4 9.5,5.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+  }
+}
+
+function LineStyleGlyph({ style }: { style: FlowchartEdgeLineStyle }) {
+  if (style === "dashed") {
+    return (
+      <svg width="16" height="10" viewBox="0 0 16 10" aria-hidden="true">
+        <line x1="1" y1="5" x2="15" y2="5" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" />
+      </svg>
+    );
+  }
+  if (style === "thick") {
+    return (
+      <svg width="16" height="10" viewBox="0 0 16 10" aria-hidden="true">
+        <line x1="1" y1="5" x2="15" y2="5" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (style === "invisible") {
+    return (
+      <svg width="16" height="10" viewBox="0 0 16 10" aria-hidden="true">
+        <line
+          x1="1"
+          y1="5"
+          x2="15"
+          y2="5"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          strokeDasharray="1.5 2.5"
+          opacity="0.45"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg width="16" height="10" viewBox="0 0 16 10" aria-hidden="true">
+      <line x1="1" y1="5" x2="15" y2="5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ArrowheadGlyph({ arrowhead }: { arrowhead: FlowchartEdgeArrowhead }) {
+  switch (arrowhead) {
+    case "bidirectional":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <line x1="3" y1="6" x2="13" y2="6" stroke="currentColor" strokeWidth="1.4" />
+          <polyline
+            points="5.5,3.5 2.5,6 5.5,8.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+          <polyline
+            points="10.5,3.5 13.5,6 10.5,8.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case "open":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <line x1="2" y1="6" x2="14" y2="6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case "circle":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.4" />
+          <circle cx="12.5" cy="6" r="2.2" fill="currentColor" />
+        </svg>
+      );
+    case "cross":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.4" />
+          <path
+            d="M 10.5 3.5 L 14.5 8.5 M 14.5 3.5 L 10.5 8.5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    default:
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <line x1="2" y1="6" x2="12" y2="6" stroke="currentColor" strokeWidth="1.4" />
+          <polygon points="10,3 14.5,6 10,9" fill="currentColor" />
+        </svg>
+      );
+  }
+}
+
+function ShapesRailGlyph() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1.5" y="1.5" width="7.5" height="7.5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.35" />
+      <circle cx="10.8" cy="10.8" r="3.7" fill="var(--bg-elev)" stroke="currentColor" strokeWidth="1.35" />
+    </svg>
+  );
+}
+
+/** Lucidchart-style distance (SVG px) outside a node border where N/E/S/W connector dots sit. */
+const PORT_DOT_OFFSET = 10;
+
+function outerPortPoint(box: SvgRect, side: EdgePortSide, offset = PORT_DOT_OFFSET): SvgPoint {
+  switch (side) {
+    case "n":
+      return { x: box.cx, y: box.y - offset };
+    case "e":
+      return { x: box.x + box.width + offset, y: box.cy };
+    case "s":
+      return { x: box.cx, y: box.y + box.height + offset };
+    case "w":
+      return { x: box.x - offset, y: box.cy };
+  }
+}
+
 const DIRECTIONS: readonly FlowchartDirection[] = ["TD", "LR", "BT", "RL"];
 
 const EDGE_LINE_STYLES: readonly { id: FlowchartEdgeLineStyle; label: string }[] = [
@@ -158,6 +373,12 @@ const EDGE_ROUTE_STYLES: readonly { id: EdgeRouteStyle; label: string }[] = [
   { id: "elbow", label: "Elbow" },
 ];
 
+const SHAPE_GROUPS: readonly { label: string; shapes: readonly FlowchartNodeShape[] }[] = [
+  { label: "Standard", shapes: BASIC_FLOWCHART_SHAPES },
+  { label: "Flowchart", shapes: EXTENDED_FLOWCHART_SHAPES },
+  { label: "System", shapes: SYSTEM_FLOWCHART_SHAPES },
+];
+
 const SHAPE_LABELS: Record<FlowchartNodeShape, string> = {
   rect: "Rectangle",
   rounded: "Rounded",
@@ -168,6 +389,28 @@ const SHAPE_LABELS: Record<FlowchartNodeShape, string> = {
   circle: "Circle",
   subroutine: "Subroutine",
   parallelogram: "Parallelogram",
+  doc: "Document",
+  docs: "Multi-document",
+  "sl-rect": "Manual input",
+  "h-cyl": "Horizontal cylinder",
+  "win-pane": "Internal storage",
+  flag: "Paper tape",
+  "trap-t": "Manual operation",
+  delay: "Delay",
+  "bow-rect": "Stored data",
+  tri: "Extract",
+  "flip-tri": "Merge",
+  "cross-circ": "Summing junction",
+  "curv-trap": "Display",
+  "notch-rect": "Card",
+  brace: "Comment brace",
+  cloud: "Cloud",
+  person: "Person",
+  folder: "Folder",
+  browser: "Browser",
+  console: "Terminal",
+  bolt: "Lightning bolt",
+  text: "Text block",
 };
 
 function ShapeGlyph({ shape }: { shape: FlowchartNodeShape }) {
@@ -221,6 +464,221 @@ function ShapeGlyph({ shape }: { shape: FlowchartNodeShape }) {
       return (
         <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
           <polygon points="3.5,1.5 15,1.5 12.5,10.5 1,10.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "doc":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path
+            d="M2 1.5 H14 V9.2 Q11 11.5 8 9.5 Q5 7.5 2 9.5 Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.35"
+          />
+        </svg>
+      );
+    case "docs":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path d="M4 1.5 H14.5 V7.5" fill="none" stroke="currentColor" strokeWidth="1.15" />
+          <path
+            d="M1.5 3.2 H12.5 V9.5 Q9.8 11.5 7 9.8 Q4.2 8 1.5 9.8 Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+          />
+        </svg>
+      );
+    case "sl-rect":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon points="1.5,4 14.5,1.5 14.5,10.5 1.5,10.5" fill="none" stroke="currentColor" strokeWidth="1.35" />
+        </svg>
+      );
+    case "h-cyl":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <ellipse cx="12.5" cy="6" rx="2" ry="4.5" fill="none" stroke="currentColor" strokeWidth="1.25" />
+          <path
+            d="M12.5 1.5 H3.8 C2.2 1.5 1.5 3.5 1.5 6 C1.5 8.5 2.2 10.5 3.8 10.5 H12.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+          />
+        </svg>
+      );
+    case "win-pane":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="13" height="9" fill="none" stroke="currentColor" strokeWidth="1.35" />
+          <line x1="4.5" y1="1.5" x2="4.5" y2="10.5" stroke="currentColor" strokeWidth="1.15" />
+          <line x1="1.5" y1="4.2" x2="14.5" y2="4.2" stroke="currentColor" strokeWidth="1.15" />
+        </svg>
+      );
+    case "flag":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path
+            d="M1.5 3 Q5 1 8 3 Q11 5 14.5 3 V9 Q11 11 8 9 Q5 7 1.5 9 Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+          />
+        </svg>
+      );
+    case "trap-t":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon points="1.5,1.5 14.5,1.5 12,10.5 4,10.5" fill="none" stroke="currentColor" strokeWidth="1.35" />
+        </svg>
+      );
+    case "delay":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path d="M2 1.5 H9.5 A4.5 4.5 0 0 1 9.5 10.5 H2 Z" fill="none" stroke="currentColor" strokeWidth="1.35" />
+        </svg>
+      );
+    case "bow-rect":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path
+            d="M4 1.5 H14 C12 4 12 8 14 10.5 H4 C1.5 8 1.5 4 4 1.5 Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.35"
+          />
+        </svg>
+      );
+    case "tri":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon points="8,1.5 14.5,10.5 1.5,10.5" fill="none" stroke="currentColor" strokeWidth="1.35" />
+        </svg>
+      );
+    case "flip-tri":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon points="1.5,1.5 14.5,1.5 8,10.5" fill="none" stroke="currentColor" strokeWidth="1.35" />
+        </svg>
+      );
+    case "cross-circ":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <circle cx="8" cy="6" r="4.8" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M4.8 2.8 L11.2 9.2 M11.2 2.8 L4.8 9.2" stroke="currentColor" strokeWidth="1.15" />
+        </svg>
+      );
+    case "curv-trap":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path
+            d="M4.5 1.5 H11.5 C14.5 1.5 14.5 10.5 11.5 10.5 H4.5 L1.5 6 Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.35"
+          />
+        </svg>
+      );
+    case "notch-rect":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon
+            points="5,1.5 14.5,1.5 14.5,10.5 1.5,10.5 1.5,5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.35"
+          />
+        </svg>
+      );
+    case "brace":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path
+            d="M6 1.5 C4.2 1.5 4.2 3.2 4.2 4.5 C4.2 5.4 3.4 6 2.5 6 C3.4 6 4.2 6.6 4.2 7.5 C4.2 8.8 4.2 10.5 6 10.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+          />
+          <line x1="7.5" y1="4.5" x2="13.5" y2="4.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          <line x1="7.5" y1="7.5" x2="12" y2="7.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+        </svg>
+      );
+    case "cloud":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path
+            d="M4.5 10 H12 A2.4 2.4 0 0 0 12.4 5.3 A3.3 3.3 0 0 0 6 4.2 A2.7 2.7 0 0 0 4.5 10 Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "person":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <circle cx="8" cy="3.5" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.25" />
+          <path
+            d="M3.5 10.8 C3.5 8 5.5 6.8 8 6.8 C10.5 6.8 12.5 8 12.5 10.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case "folder":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path
+            d="M1.5 2.5 H6 L7.5 4 H14.5 V10.5 H1.5 Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "browser":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="13" height="9" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <line x1="1.5" y1="4.2" x2="14.5" y2="4.2" stroke="currentColor" strokeWidth="1.15" />
+        </svg>
+      );
+    case "console":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="13" height="9" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <polyline
+            points="4,4.5 6.2,6.2 4,7.9"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <line x1="7.5" y1="7.9" x2="11" y2="7.9" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+        </svg>
+      );
+    case "bolt":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <polygon
+            points="9.2,1 3.8,6.5 7.8,6.5 6.8,11 12.2,5.5 8.2,5.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "text":
+      return (
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path d="M4 2.2 H12 M8 2.2 V10.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       );
     default:
@@ -445,8 +903,12 @@ function findMagneticSnapTarget(
     const inside = pointInBox(pt, node.box);
     for (const side of sides) {
       const portPt = portPointOfBox(node.box, side);
-      const dist = Math.hypot(pt.x - portPt.x, pt.y - portPt.y);
-      // Prefer explicit border port when close to a N/E/S/W dot (and nearer the border dot than the node interior center).
+      const outerPt = outerPortPoint(node.box, side);
+      const dist = Math.min(
+        Math.hypot(pt.x - portPt.x, pt.y - portPt.y),
+        Math.hypot(pt.x - outerPt.x, pt.y - outerPt.y),
+      );
+      // Prefer explicit border port when close to a N/E/S/W border or outside connector dot.
       if (dist <= bestPortDist && (!inside || dist <= distCenter)) {
         bestPortDist = dist;
         bestPort = { nodeId: node.id, mode: "port", side, point: portPt };
@@ -548,7 +1010,11 @@ export function MermaidVisualEditor({
   const [inlineLabel, setInlineLabel] = useState<InlineLabelTarget | null>(null);
   const [inlineLabelDraft, setInlineLabelDraft] = useState("");
   const [shapePrompt, setShapePrompt] = useState<ShapePromptState | null>(null);
-  const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+  const [activeInspectorMenu, setActiveInspectorMenu] = useState<
+    "shape" | "fill" | "border" | "text" | "edgeRoute" | "edgeColor" | "edgeStyle" | "edgeArrow" | null
+  >(null);
+  const [activeRailFlyout, setActiveRailFlyout] = useState<"shapes" | "line" | null>(null);
+  const [defaultEdgeRoute, setDefaultEdgeRoute] = useState<"elbow" | "curved" | "straight">("elbow");
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [connectPreview, setConnectPreview] = useState<{ from: SvgPoint; to: SvgPoint } | null>(null);
@@ -834,7 +1300,7 @@ export function MermaidVisualEditor({
         fallbackRaf = 0;
       }
       commitInlineLabelRef.current();
-      setShapeMenuOpen(false);
+      setActiveInspectorMenu(null);
       setShapePrompt(null);
       setContextMenu(null);
       setHoveredPort(null);
@@ -853,7 +1319,7 @@ export function MermaidVisualEditor({
       }
       // Save any open inline label right away (without collapsing the toolbar before click finishes).
       commitInlineLabelRef.current();
-      setShapeMenuOpen(false);
+      setActiveInspectorMenu(null);
       setShapePrompt(null);
       setContextMenu(null);
       pendingOutsideExitRef.current = true;
@@ -888,8 +1354,11 @@ export function MermaidVisualEditor({
   const handleContainerPointerDownCapture = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement | null;
-      if (shapeMenuOpen && !target?.closest("[data-mermaid-shape-picker]")) {
-        setShapeMenuOpen(false);
+      if (activeInspectorMenu && !target?.closest("[data-mermaid-inspector-popover]")) {
+        setActiveInspectorMenu(null);
+      }
+      if (activeRailFlyout && !target?.closest("[data-mermaid-rail-flyout]")) {
+        setActiveRailFlyout(null);
       }
       if (contextMenu && !target?.closest("[data-mermaid-context-menu]")) {
         setContextMenu(null);
@@ -897,16 +1366,27 @@ export function MermaidVisualEditor({
       if (shapePrompt && !target?.closest("[data-mermaid-shape-prompt]")) {
         setShapePrompt(null);
       }
-      if (inlineLabelActiveRef.current && !target?.closest("[data-mermaid-inline-label]")) {
+      if (
+        inlineLabelActiveRef.current &&
+        !target?.closest("[data-mermaid-inline-label], [data-mermaid-text-toolbar]")
+      ) {
         commitInlineLabel();
         justCommittedInlineLabelRef.current = Boolean(target?.closest("[data-mermaid-overlay]"));
       }
       // On macOS WebKit, clicking buttons or SVG elements does not move DOM focus off ProseMirror; keep focus inside the canvas.
-      if (isVisualActive && !target?.closest("input, textarea, select")) {
+      if (isVisualActive && !target?.closest("input, textarea, select, [data-mermaid-text-toolbar]")) {
         focusCanvasRoot();
       }
     },
-    [commitInlineLabel, contextMenu, focusCanvasRoot, isVisualActive, shapeMenuOpen, shapePrompt],
+    [
+      activeInspectorMenu,
+      activeRailFlyout,
+      commitInlineLabel,
+      contextMenu,
+      focusCanvasRoot,
+      isVisualActive,
+      shapePrompt,
+    ],
   );
 
   /** Spawns a connected child node at `dropSvg` (keeping existing nodes pinned, defaulting to rounded Elbow route) and immediately opens inline label editing. */
@@ -922,7 +1402,7 @@ export function MermaidVisualEditor({
           edges: {
             ...(layout.edges ?? {}),
             [String(newIdx)]: {
-              route: "elbow",
+              route: defaultEdgeRoute,
               ...(fromPort ? { fromPort } : {}),
             },
           },
@@ -937,7 +1417,7 @@ export function MermaidVisualEditor({
       setSelectedEdgeIndex(null);
       openInlineLabelForNode(nodeId, { point: dropSvg, sourceOverride: pinned, selectAll: true });
     },
-    [commitSource, geometry, openInlineLabelForNode, source],
+    [commitSource, defaultEdgeRoute, geometry, openInlineLabelForNode, source],
   );
 
   const handleNudgeSelectedNodes = useCallback(
@@ -992,8 +1472,11 @@ export function MermaidVisualEditor({
   );
 
   const handleAddNode = useCallback(
-    (shape: FlowchartNodeShape = "rect", opts?: { atPoint?: SvgPoint; autoEdit?: boolean }) => {
-      const { source: next, nodeId } = addFlowchartNode(source, { shape });
+    (shape: FlowchartNodeShape = "rect", opts?: { atPoint?: SvgPoint; autoEdit?: boolean; textBox?: boolean }) => {
+      const { source: next, nodeId } = addFlowchartNode(source, {
+        shape,
+        ...(opts?.textBox ? { label: tx("Text"), style: { fill: "none", stroke: "none" } } : {}),
+      });
       let finalSource = next;
       let targetPoint = opts?.atPoint;
 
@@ -1014,7 +1497,7 @@ export function MermaidVisualEditor({
       commitSource(finalSource);
       setSelectedNodeIds([nodeId]);
       setSelectedEdgeIndex(null);
-      if (opts?.autoEdit) {
+      if (opts?.autoEdit || opts?.textBox) {
         openInlineLabelForNode(nodeId, {
           ...(targetPoint ? { point: targetPoint } : {}),
           sourceOverride: finalSource,
@@ -1248,8 +1731,10 @@ export function MermaidVisualEditor({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        if (shapeMenuOpen) {
-          setShapeMenuOpen(false);
+        if (activeInspectorMenu) {
+          setActiveInspectorMenu(null);
+        } else if (activeRailFlyout) {
+          setActiveRailFlyout(null);
         } else if (contextMenu) {
           setContextMenu(null);
         } else if (inlineLabel) {
@@ -1308,6 +1793,8 @@ export function MermaidVisualEditor({
       }
     },
     [
+      activeInspectorMenu,
+      activeRailFlyout,
       activeSelectedEdgeIndex,
       activeSelectedNodeIds,
       cancelInlineLabel,
@@ -1330,7 +1817,6 @@ export function MermaidVisualEditor({
       selectedEdgeIndex,
       selectedItemId,
       selectedNodeIds.length,
-      shapeMenuOpen,
       shapePrompt,
       spawnConnectedNodeAt,
     ],
@@ -1748,9 +2234,9 @@ export function MermaidVisualEditor({
           const newIdx = (parseFlowchart(nextSrc)?.edges.length ?? 0) - 1;
           if (newIdx >= 0) {
             const layout = parseMermaidLayout(nextSrc);
-            // Lucidchart default: rounded Elbow route; Smart Line (interior drop) omits toPort, border-dot drop locks toPort.
+            // Lucidchart default line route (Elbow/Curved/Straight); Smart Line (interior drop) omits toPort, border-dot drop locks toPort.
             const edgeEntry = {
-              route: "elbow" as const,
+              route: defaultEdgeRoute,
               ...(drag.fromPort ? { fromPort: drag.fromPort } : {}),
               ...(snap.mode === "port" ? { toPort: snap.side } : {}),
             };
@@ -1865,7 +2351,7 @@ export function MermaidVisualEditor({
         }
       }
     },
-    [commitSource, flowchart, geometry, source, spawnConnectedNodeAt],
+    [commitSource, defaultEdgeRoute, flowchart, geometry, source, spawnConnectedNodeAt],
   );
 
   const handleOverlayContextMenu = useCallback(
@@ -1961,21 +2447,24 @@ export function MermaidVisualEditor({
   );
 
   // Palette HTML5 drag-and-drop onto expanded canvas -> drops at exact cursor coordinate & focuses label
-  const handlePaletteDragStart = (shape: FlowchartNodeShape) => (e: ReactDragEvent) => {
-    e.dataTransfer.setData("application/x-openidea-mermaid-shape", shape);
+  const handlePaletteDragStart = (item: FlowchartNodeShape | "text") => (e: ReactDragEvent) => {
+    e.dataTransfer.setData("application/x-openidea-mermaid-shape", item);
     e.dataTransfer.effectAllowed = "copy";
   };
 
   const handleCanvasDrop = (e: ReactDragEvent) => {
-    const shape = e.dataTransfer.getData("application/x-openidea-mermaid-shape") as FlowchartNodeShape;
-    if (!shape || !FLOWCHART_SHAPES.includes(shape)) return;
+    const raw = e.dataTransfer.getData("application/x-openidea-mermaid-shape");
+    if (!raw) return;
+    const isText = raw === "text";
+    if (!isText && !FLOWCHART_SHAPES.includes(raw as FlowchartNodeShape)) return;
     e.preventDefault();
     const overlayEl = overlaySvgRef.current;
-    if (overlayEl && geometry) {
-      const dropPt = clientToSvgPoint(overlayEl, e.clientX, e.clientY, geometry.viewBox);
-      handleAddNode(shape, { atPoint: dropPt, autoEdit: true });
+    const dropPt =
+      overlayEl && geometry ? clientToSvgPoint(overlayEl, e.clientX, e.clientY, geometry.viewBox) : undefined;
+    if (isText) {
+      handleAddNode("rect", { ...(dropPt ? { atPoint: dropPt } : {}), autoEdit: true, textBox: true });
     } else {
-      handleAddNode(shape, { autoEdit: true });
+      handleAddNode(raw as FlowchartNodeShape, { ...(dropPt ? { atPoint: dropPt } : {}), autoEdit: true });
     }
   };
 
@@ -1992,12 +2481,16 @@ export function MermaidVisualEditor({
     [activeSelectedEdgeIndex, flowchart],
   );
 
-  const applyStyleToSelectedNodes = (patch: Partial<FlowchartNodeStyle> | null) => {
+  const applyStyleToNodes = (nodeIds: readonly string[], patch: Partial<FlowchartNodeStyle> | null) => {
     let next = source;
-    for (const id of activeSelectedNodeIds) {
+    for (const id of nodeIds) {
       next = setFlowchartNodeStyle(next, id, patch);
     }
     commitSource(next);
+  };
+
+  const applyStyleToSelectedNodes = (patch: Partial<FlowchartNodeStyle> | null) => {
+    applyStyleToNodes(activeSelectedNodeIds, patch);
   };
 
   const applyShapeToSelectedNodes = (shape: FlowchartNodeShape) => {
@@ -2008,8 +2501,196 @@ export function MermaidVisualEditor({
     commitSource(next);
   };
 
+  const applyTextFormatAction = (
+    targetNodeIds: readonly string[],
+    targetStyle: FlowchartNodeStyle | undefined,
+    tag: "b" | "i" | "u" | "s",
+  ) => {
+    // If editing inline text with a highlighted substring, wrap/unwrap that exact substring with Mermaid HTML tags.
+    const input = inlineInputRef.current;
+    if (inlineLabel?.kind === "node" && input) {
+      const selStart = input.selectionStart ?? 0;
+      const selEnd = input.selectionEnd ?? 0;
+      if (selEnd > selStart) {
+        const res = toggleInlineLabelTag(inlineLabelDraft, selStart, selEnd, tag);
+        setInlineLabelDraft(res.text);
+        if (inlineLabelActiveRef.current) inlineLabelActiveRef.current.draft = res.text;
+        requestAnimationFrame(() => {
+          input.focus();
+          input.setSelectionRange(res.start, res.end);
+        });
+        return;
+      }
+    }
+    // Otherwise toggle whole-node Mermaid style property.
+    if (tag === "b") {
+      applyStyleToNodes(targetNodeIds, { fontWeight: targetStyle?.fontWeight === "bold" ? undefined : "bold" });
+    } else if (tag === "i") {
+      applyStyleToNodes(targetNodeIds, { fontStyle: targetStyle?.fontStyle === "italic" ? undefined : "italic" });
+    } else if (tag === "u") {
+      applyStyleToNodes(targetNodeIds, {
+        textDecoration: targetStyle?.textDecoration === "underline" ? undefined : "underline",
+      });
+    } else {
+      applyStyleToNodes(targetNodeIds, {
+        textDecoration: targetStyle?.textDecoration === "line-through" ? undefined : "line-through",
+      });
+    }
+  };
+
+  const renderTextControls = (targetNodeIds: readonly string[], targetStyle: FlowchartNodeStyle | undefined) => {
+    const activeFont = targetStyle?.fontFamily ?? "";
+    const activeSize = targetStyle?.fontSize ?? "";
+    const activeAlign: FlowchartTextAlign = targetStyle?.textAlign ?? "center";
+    const isBold = targetStyle?.fontWeight === "bold";
+    const isItalic = targetStyle?.fontStyle === "italic";
+    const isUnderline = targetStyle?.textDecoration === "underline";
+    const isStrike = targetStyle?.textDecoration === "line-through";
+
+    return (
+      <>
+        <div className={styles.inspectorSection}>
+          {TEXT_COLOR_PRESETS.map((preset) => {
+            const active =
+              preset.id === "default"
+                ? !targetStyle?.color
+                : targetStyle?.color?.toLowerCase() === preset.color?.toLowerCase();
+            const swatchStyle = (
+              preset.color ? { "--swatch-fill": preset.color, "--swatch-stroke": preset.color } : {}
+            ) as CSSProperties;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className={styles.swatchBtn}
+                style={swatchStyle}
+                aria-label={`${tx("Text color")}: ${tx(preset.label)}`}
+                title={`${tx("Text color")}: ${tx(preset.label)}`}
+                aria-pressed={active}
+                onClick={() => applyStyleToNodes(targetNodeIds, { color: preset.color })}
+              />
+            );
+          })}
+        </div>
+
+        <span className={styles.toolbarSep} />
+
+        <select
+          className={styles.directionSelect}
+          aria-label={tx("Font")}
+          title={tx("Font")}
+          value={activeFont}
+          onChange={(e) => applyStyleToNodes(targetNodeIds, { fontFamily: e.target.value || undefined })}
+        >
+          {FONT_FAMILIES.map((f) => (
+            <option key={f.id} value={f.value ?? ""}>
+              {tx(f.label)}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className={styles.directionSelect}
+          aria-label={tx("Font size")}
+          title={tx("Font size")}
+          value={activeSize}
+          onChange={(e) => applyStyleToNodes(targetNodeIds, { fontSize: e.target.value || undefined })}
+        >
+          {FONT_SIZES.map((s) => (
+            <option key={s.id} value={s.value ?? ""}>
+              {s.value ?? tx("Default")}
+            </option>
+          ))}
+        </select>
+
+        <span className={styles.toolbarSep} />
+
+        <div className={styles.inspectorSection}>
+          <button
+            type="button"
+            className={clsx(styles.iconBtn, styles.textFormatBtn, isBold && styles.toolBtnActive)}
+            aria-label={tx("Bold")}
+            title={tx("Bold")}
+            aria-pressed={isBold}
+            onClick={() => applyTextFormatAction(targetNodeIds, targetStyle, "b")}
+          >
+            <strong>B</strong>
+          </button>
+          <button
+            type="button"
+            className={clsx(styles.iconBtn, styles.textFormatBtn, isItalic && styles.toolBtnActive)}
+            aria-label={tx("Italic")}
+            title={tx("Italic")}
+            aria-pressed={isItalic}
+            onClick={() => applyTextFormatAction(targetNodeIds, targetStyle, "i")}
+          >
+            <em>I</em>
+          </button>
+          <button
+            type="button"
+            className={clsx(styles.iconBtn, styles.textFormatBtn, isUnderline && styles.toolBtnActive)}
+            aria-label={tx("Underline")}
+            title={tx("Underline")}
+            aria-pressed={isUnderline}
+            onClick={() => applyTextFormatAction(targetNodeIds, targetStyle, "u")}
+          >
+            <span className={styles.textUnderlineGlyph}>U</span>
+          </button>
+          <button
+            type="button"
+            className={clsx(styles.iconBtn, styles.textFormatBtn, isStrike && styles.toolBtnActive)}
+            aria-label={tx("Strikethrough")}
+            title={tx("Strikethrough")}
+            aria-pressed={isStrike}
+            onClick={() => applyTextFormatAction(targetNodeIds, targetStyle, "s")}
+          >
+            <span className={styles.textStrikeGlyph}>S</span>
+          </button>
+        </div>
+
+        <span className={styles.toolbarSep} />
+
+        <div className={styles.inspectorSection}>
+          {TEXT_ALIGNMENTS.map((al) => (
+            <button
+              key={al.id}
+              type="button"
+              className={clsx(styles.iconBtn, activeAlign === al.id && styles.toolBtnActive)}
+              aria-label={tx(al.label)}
+              title={tx(al.label)}
+              aria-pressed={activeAlign === al.id}
+              onClick={() => applyStyleToNodes(targetNodeIds, { textAlign: al.id === "center" ? undefined : al.id })}
+            >
+              <AlignGlyph kind={al.id === "left" ? "left" : al.id === "right" ? "right" : "centerH"} />
+            </button>
+          ))}
+        </div>
+      </>
+    );
+  };
+
   const renderInspector = (floating: boolean) => {
     if (!isVisualActive || kind.mode !== "flowchart") return null;
+
+    // Lucidchart Text Toolbar: automatically swaps in whenever editing a node's text inline!
+    if (inlineLabel?.kind === "node") {
+      const editingNode = flowchart?.nodes.find((n) => n.id === inlineLabel.id) ?? primaryNode;
+      if (editingNode) {
+        return (
+          <div
+            className={clsx(styles.inspector, floating && styles.inspectorFloating)}
+            data-mermaid-text-toolbar=""
+            role="toolbar"
+            aria-label={tx("Text formatting")}
+            onMouseDown={(e) => {
+              if (!(e.target as HTMLElement).closest("select, input")) e.preventDefault();
+            }}
+          >
+            {renderTextControls([editingNode.id], editingNode.style)}
+          </div>
+        );
+      }
+    }
 
     if (primaryNode) {
       const borderMode = primaryNode.style?.strokeDasharray
@@ -2017,6 +2698,21 @@ export function MermaidVisualEditor({
         : primaryNode.style?.strokeWidth === "3px"
           ? "thick"
           : "solid";
+      const fillPreviewStyle = (
+        primaryNode.style?.fill && primaryNode.style.fill !== "none"
+          ? {
+              "--swatch-fill": primaryNode.style.fill,
+              "--swatch-stroke": primaryNode.style.stroke ?? "var(--border-strong)",
+            }
+          : {}
+      ) as CSSProperties;
+      const borderPreviewStyle = (
+        primaryNode.style?.stroke && primaryNode.style.stroke !== "none"
+          ? { "--swatch-stroke": primaryNode.style.stroke }
+          : {}
+      ) as CSSProperties;
+      const popoverPosClass = floating ? styles.shapeMenuDown : styles.shapeMenuUp;
+
       return (
         <div
           className={clsx(styles.inspector, floating && styles.inspectorFloating)}
@@ -2024,119 +2720,204 @@ export function MermaidVisualEditor({
           role="region"
           aria-label={tx("Node properties")}
         >
-          <div className={styles.shapePickerWrap} data-mermaid-shape-picker="">
+          {/* 1. Change shape (3×3 grid dropdown) */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
             <button
               type="button"
-              className={clsx(styles.toolBtn, styles.shapePickerTrigger, shapeMenuOpen && styles.toolBtnActive)}
+              className={clsx(
+                styles.toolBtn,
+                styles.shapePickerTrigger,
+                activeInspectorMenu === "shape" && styles.toolBtnActive,
+              )}
               aria-label={tx("Change shape")}
               title={tx("Change shape")}
-              aria-expanded={shapeMenuOpen}
+              aria-expanded={activeInspectorMenu === "shape"}
               aria-haspopup="menu"
-              onClick={() => setShapeMenuOpen((v) => !v)}
+              onClick={() => setActiveInspectorMenu((m) => (m === "shape" ? null : "shape"))}
             >
               <ShapeGlyph shape={primaryNode.shape} />
               <span className={styles.shapeCaret} aria-hidden="true">
                 ▾
               </span>
             </button>
-            {shapeMenuOpen && (
+            {activeInspectorMenu === "shape" && (
               <div
                 role="menu"
                 aria-label={tx("Change shape")}
                 data-mermaid-shape-menu=""
-                className={clsx(styles.shapeMenu, floating ? styles.shapeMenuDown : styles.shapeMenuUp)}
+                className={clsx(styles.shapeMenu, popoverPosClass)}
               >
-                {FLOWCHART_SHAPES.map((shape) => (
-                  <button
-                    key={shape}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={primaryNode.shape === shape}
-                    className={styles.shapeBtn}
-                    aria-label={tx(SHAPE_LABELS[shape])}
-                    title={tx(SHAPE_LABELS[shape])}
-                    aria-pressed={primaryNode.shape === shape}
-                    onClick={() => {
-                      applyShapeToSelectedNodes(shape);
-                      setShapeMenuOpen(false);
-                    }}
-                  >
-                    <ShapeGlyph shape={shape} />
-                  </button>
+                {SHAPE_GROUPS.map((group) => (
+                  <div key={group.label} className={styles.shapeGroup}>
+                    <span className={styles.shapeGroupTitle}>{tx(group.label)}</span>
+                    <div className={styles.shapeGrid}>
+                      {group.shapes.map((shape) => (
+                        <button
+                          key={shape}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={primaryNode.shape === shape}
+                          className={styles.shapeBtn}
+                          aria-label={tx(SHAPE_LABELS[shape])}
+                          title={tx(SHAPE_LABELS[shape])}
+                          aria-pressed={primaryNode.shape === shape}
+                          onClick={() => {
+                            applyShapeToSelectedNodes(shape);
+                            setActiveInspectorMenu(null);
+                          }}
+                        >
+                          <ShapeGlyph shape={shape} />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
           </div>
 
-          <span className={styles.toolbarSep} />
-
-          <div className={styles.inspectorSection}>
-            <span className={styles.inspectorLabel}>{tx("Color")}</span>
-            {NODE_COLOR_PRESETS.map((preset) => {
-              const isActive =
-                preset.id === "default"
-                  ? !primaryNode.style?.fill
-                  : primaryNode.style?.fill?.toLowerCase() === preset.fill?.toLowerCase();
-              const swatchStyle = {
-                ...(preset.fill ? { "--swatch-fill": preset.fill } : {}),
-                ...(preset.stroke ? { "--swatch-stroke": preset.stroke } : {}),
-              } as CSSProperties;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={styles.swatchBtn}
-                  style={swatchStyle}
-                  aria-label={tx(preset.label)}
-                  title={tx(preset.label)}
-                  aria-pressed={isActive}
-                  onClick={() =>
-                    applyStyleToSelectedNodes(
+          {/* 2. Fill color popover (Lucidchart filled circle swatch) */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.swatchTrigger,
+                activeInspectorMenu === "fill" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Fill color")}
+              title={tx("Fill color")}
+              aria-expanded={activeInspectorMenu === "fill"}
+              aria-haspopup="menu"
+              onClick={() => setActiveInspectorMenu((m) => (m === "fill" ? null : "fill"))}
+            >
+              <span className={styles.fillDotPreview} style={fillPreviewStyle} aria-hidden="true" />
+            </button>
+            {activeInspectorMenu === "fill" && (
+              <div role="menu" aria-label={tx("Fill color")} className={clsx(styles.popoverPanel, popoverPosClass)}>
+                <div className={styles.inspectorSection}>
+                  {NODE_COLOR_PRESETS.map((preset) => {
+                    const isActive =
                       preset.id === "default"
-                        ? { fill: undefined, stroke: undefined, color: undefined }
-                        : { fill: preset.fill, stroke: preset.stroke, color: preset.color },
-                    )
-                  }
-                />
-              );
-            })}
-            <input
-              type="color"
-              className={styles.colorInput}
-              aria-label={tx("Custom fill color")}
-              title={tx("Custom fill color")}
-              value={
-                primaryNode.style?.fill?.startsWith("#") && primaryNode.style.fill.length === 7
-                  ? primaryNode.style.fill
-                  : "#dbeafe"
-              }
-              onChange={(e) => applyStyleToSelectedNodes({ fill: e.target.value })}
-            />
+                        ? !primaryNode.style?.fill
+                        : primaryNode.style?.fill?.toLowerCase() === preset.fill?.toLowerCase();
+                    const swatchStyle = {
+                      ...(preset.fill ? { "--swatch-fill": preset.fill } : {}),
+                      ...(preset.stroke ? { "--swatch-stroke": preset.stroke } : {}),
+                    } as CSSProperties;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={styles.swatchBtn}
+                        style={swatchStyle}
+                        aria-label={tx(preset.label)}
+                        title={tx(preset.label)}
+                        aria-pressed={isActive}
+                        onClick={() => {
+                          applyStyleToSelectedNodes(
+                            preset.id === "default"
+                              ? { fill: undefined, stroke: undefined, color: undefined }
+                              : { fill: preset.fill, stroke: preset.stroke, color: preset.color },
+                          );
+                          setActiveInspectorMenu(null);
+                        }}
+                      />
+                    );
+                  })}
+                  <input
+                    type="color"
+                    className={styles.colorInput}
+                    aria-label={tx("Custom fill color")}
+                    title={tx("Custom fill color")}
+                    value={
+                      primaryNode.style?.fill?.startsWith("#") && primaryNode.style.fill.length === 7
+                        ? primaryNode.style.fill
+                        : "#dbeafe"
+                    }
+                    onChange={(e) => applyStyleToSelectedNodes({ fill: e.target.value })}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
-          <span className={styles.toolbarSep} />
+          {/* 3. Border style popover (Lucidchart hollow ring swatch) */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.swatchTrigger,
+                activeInspectorMenu === "border" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Border style")}
+              title={tx("Border style")}
+              aria-expanded={activeInspectorMenu === "border"}
+              aria-haspopup="menu"
+              onClick={() => setActiveInspectorMenu((m) => (m === "border" ? null : "border"))}
+            >
+              <span className={styles.borderRingPreview} style={borderPreviewStyle} aria-hidden="true" />
+            </button>
+            {activeInspectorMenu === "border" && (
+              <div role="menu" aria-label={tx("Border style")} className={clsx(styles.popoverPanel, popoverPosClass)}>
+                <div className={styles.inspectorSection}>
+                  {(["solid", "dashed", "thick"] as const).map((b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      className={clsx(styles.toolBtn, borderMode === b && styles.toolBtnActive)}
+                      aria-pressed={borderMode === b}
+                      onClick={() => {
+                        applyStyleToSelectedNodes(
+                          b === "dashed"
+                            ? { strokeDasharray: "5 5", strokeWidth: undefined }
+                            : b === "thick"
+                              ? { strokeWidth: "3px", strokeDasharray: undefined }
+                              : { strokeWidth: undefined, strokeDasharray: undefined },
+                        );
+                        setActiveInspectorMenu(null);
+                      }}
+                    >
+                      {b === "solid" ? tx("Solid") : b === "dashed" ? tx("Dashed") : tx("Thick")}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
 
-          <div className={styles.inspectorSection}>
-            <span className={styles.inspectorLabel}>{tx("Border")}</span>
-            {(["solid", "dashed", "thick"] as const).map((b) => (
-              <button
-                key={b}
-                type="button"
-                className={clsx(styles.toolBtn, borderMode === b && styles.toolBtnActive)}
-                aria-pressed={borderMode === b}
-                onClick={() =>
-                  applyStyleToSelectedNodes(
-                    b === "dashed"
-                      ? { strokeDasharray: "5 5", strokeWidth: undefined }
-                      : b === "thick"
-                        ? { strokeWidth: "3px", strokeDasharray: undefined }
-                        : { strokeWidth: undefined, strokeDasharray: undefined },
-                  )
-                }
+          {/* 4. Text formatting popover (Lucidchart `T ▾`) */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.shapePickerTrigger,
+                activeInspectorMenu === "text" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Text formatting")}
+              title={tx("Text formatting")}
+              aria-expanded={activeInspectorMenu === "text"}
+              aria-haspopup="menu"
+              onClick={() => setActiveInspectorMenu((m) => (m === "text" ? null : "text"))}
+            >
+              <span className={styles.textTriggerGlyph} aria-hidden="true">
+                T
+              </span>
+              <span className={styles.shapeCaret} aria-hidden="true">
+                ▾
+              </span>
+            </button>
+            {activeInspectorMenu === "text" && (
+              <div
+                role="menu"
+                aria-label={tx("Text formatting")}
+                className={clsx(styles.popoverPanel, styles.popoverPanelRow, popoverPosClass)}
               >
-                {b === "solid" ? tx("Solid") : b === "dashed" ? tx("Dashed") : tx("Thick")}
-              </button>
-            ))}
+                {renderTextControls(activeSelectedNodeIds, primaryNode.style)}
+              </div>
+            )}
           </div>
 
           {activeSelectedNodeIds.length >= 2 && (
@@ -2238,6 +3019,13 @@ export function MermaidVisualEditor({
           }),
         );
       };
+      const popoverPosClass = floating ? styles.shapeMenuDown : styles.shapeMenuUp;
+      const edgeColorStyle = (
+        selectedEdge.linkStyle?.stroke
+          ? { "--swatch-fill": selectedEdge.linkStyle.stroke, "--swatch-stroke": selectedEdge.linkStyle.stroke }
+          : { "--swatch-fill": "var(--fg-secondary)", "--swatch-stroke": "var(--fg-secondary)" }
+      ) as CSSProperties;
+
       return (
         <div
           className={clsx(styles.inspector, floating && styles.inspectorFloating)}
@@ -2245,88 +3033,201 @@ export function MermaidVisualEditor({
           role="region"
           aria-label={tx("Edge properties")}
         >
-          <div className={styles.inspectorSection}>
-            <span className={styles.inspectorLabel}>{tx("Line")}</span>
-            {EDGE_LINE_STYLES.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                className={clsx(styles.toolBtn, selectedEdge.lineStyle === st.id && styles.toolBtnActive)}
-                aria-pressed={selectedEdge.lineStyle === st.id}
-                onClick={() => commitSource(setFlowchartEdgeStyle(source, selectedEdge.index, { lineStyle: st.id }))}
-              >
-                {tx(st.label)}
-              </button>
-            ))}
+          {/* 1. Route popover (Elbow / Curved / Straight / Auto) */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.shapePickerTrigger,
+                activeInspectorMenu === "edgeRoute" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Route")}
+              title={tx("Route")}
+              aria-expanded={activeInspectorMenu === "edgeRoute"}
+              aria-haspopup="menu"
+              onClick={() => setActiveInspectorMenu((m) => (m === "edgeRoute" ? null : "edgeRoute"))}
+            >
+              <RouteGlyph route={activeRoute} />
+              <span className={styles.shapeCaret} aria-hidden="true">
+                ▾
+              </span>
+            </button>
+            {activeInspectorMenu === "edgeRoute" && (
+              <div role="menu" aria-label={tx("Route")} className={clsx(styles.popoverPanel, popoverPosClass)}>
+                <div className={styles.inspectorSection}>
+                  {EDGE_ROUTE_STYLES.map((rt) => (
+                    <button
+                      key={rt.id}
+                      type="button"
+                      className={clsx(styles.toolBtn, activeRoute === rt.id && styles.toolBtnActive)}
+                      aria-pressed={activeRoute === rt.id}
+                      onClick={() => {
+                        applyEdgeRoute(rt.id);
+                        setActiveInspectorMenu(null);
+                      }}
+                    >
+                      <RouteGlyph route={rt.id} />
+                      <span>{tx(rt.label)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
-          <span className={styles.toolbarSep} />
-
-          <div className={styles.inspectorSection}>
-            <span className={styles.inspectorLabel}>{tx("Arrow")}</span>
-            {EDGE_ARROWHEADS.map((ar) => (
-              <button
-                key={ar.id}
-                type="button"
-                className={clsx(styles.toolBtn, selectedEdge.arrowhead === ar.id && styles.toolBtnActive)}
-                aria-pressed={selectedEdge.arrowhead === ar.id}
-                onClick={() => commitSource(setFlowchartEdgeStyle(source, selectedEdge.index, { arrowhead: ar.id }))}
-              >
-                {tx(ar.label)}
-              </button>
-            ))}
+          {/* 2. Line color popover */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.swatchTrigger,
+                activeInspectorMenu === "edgeColor" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Line color")}
+              title={tx("Line color")}
+              aria-expanded={activeInspectorMenu === "edgeColor"}
+              aria-haspopup="menu"
+              onClick={() => setActiveInspectorMenu((m) => (m === "edgeColor" ? null : "edgeColor"))}
+            >
+              <span className={styles.fillDotPreview} style={edgeColorStyle} aria-hidden="true" />
+            </button>
+            {activeInspectorMenu === "edgeColor" && (
+              <div role="menu" aria-label={tx("Line color")} className={clsx(styles.popoverPanel, popoverPosClass)}>
+                <div className={styles.inspectorSection}>
+                  {EDGE_COLOR_PRESETS.map((preset) => {
+                    const active =
+                      preset.id === "default"
+                        ? !selectedEdge.linkStyle?.stroke
+                        : selectedEdge.linkStyle?.stroke?.toLowerCase() === preset.stroke?.toLowerCase();
+                    const swatchStyle = (
+                      preset.stroke ? { "--swatch-fill": preset.stroke, "--swatch-stroke": preset.stroke } : {}
+                    ) as CSSProperties;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={styles.swatchBtn}
+                        style={swatchStyle}
+                        aria-label={tx(preset.label)}
+                        title={tx(preset.label)}
+                        aria-pressed={active}
+                        onClick={() => {
+                          commitSource(
+                            setFlowchartEdgeLinkStyle(
+                              source,
+                              selectedEdge.index,
+                              preset.id === "default" ? null : { stroke: preset.stroke },
+                            ),
+                          );
+                          setActiveInspectorMenu(null);
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
-          <span className={styles.toolbarSep} />
-
-          <div className={styles.inspectorSection}>
-            <span className={styles.inspectorLabel}>{tx("Route")}</span>
-            {EDGE_ROUTE_STYLES.map((rt) => (
-              <button
-                key={rt.id}
-                type="button"
-                className={clsx(styles.toolBtn, activeRoute === rt.id && styles.toolBtnActive)}
-                aria-pressed={activeRoute === rt.id}
-                onClick={() => applyEdgeRoute(rt.id)}
-              >
-                {tx(rt.label)}
-              </button>
-            ))}
+          {/* 3. Line style popover (Solid / Dashed / Thick / Invisible) */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.shapePickerTrigger,
+                activeInspectorMenu === "edgeStyle" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Line style")}
+              title={tx("Line style")}
+              aria-expanded={activeInspectorMenu === "edgeStyle"}
+              aria-haspopup="menu"
+              onClick={() => setActiveInspectorMenu((m) => (m === "edgeStyle" ? null : "edgeStyle"))}
+            >
+              <LineStyleGlyph style={selectedEdge.lineStyle} />
+              <span className={styles.shapeCaret} aria-hidden="true">
+                ▾
+              </span>
+            </button>
+            {activeInspectorMenu === "edgeStyle" && (
+              <div role="menu" aria-label={tx("Line style")} className={clsx(styles.popoverPanel, popoverPosClass)}>
+                <div className={styles.inspectorSection}>
+                  {EDGE_LINE_STYLES.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      className={clsx(styles.toolBtn, selectedEdge.lineStyle === st.id && styles.toolBtnActive)}
+                      aria-pressed={selectedEdge.lineStyle === st.id}
+                      onClick={() => {
+                        commitSource(setFlowchartEdgeStyle(source, selectedEdge.index, { lineStyle: st.id }));
+                        setActiveInspectorMenu(null);
+                      }}
+                    >
+                      <LineStyleGlyph style={st.id} />
+                      <span>{tx(st.label)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
-          <span className={styles.toolbarSep} />
+          {/* 4. Swap / Reverse endpoints (1-click Lucidchart `⇄`) */}
+          <button
+            type="button"
+            className={styles.iconBtn}
+            aria-label={tx("Reverse")}
+            title={tx("Reverse")}
+            onClick={() =>
+              commitSource(pinCurrentNodePositions(reverseFlowchartEdge(source, selectedEdge.index), geometry))
+            }
+          >
+            <Icon name="swap-panels" size={12} />
+          </button>
 
-          <div className={styles.inspectorSection}>
-            <span className={styles.inspectorLabel}>{tx("Color")}</span>
-            {EDGE_COLOR_PRESETS.map((preset) => {
-              const active =
-                preset.id === "default"
-                  ? !selectedEdge.linkStyle?.stroke
-                  : selectedEdge.linkStyle?.stroke?.toLowerCase() === preset.stroke?.toLowerCase();
-              const swatchStyle = (
-                preset.stroke ? { "--swatch-fill": preset.stroke, "--swatch-stroke": preset.stroke } : {}
-              ) as CSSProperties;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={styles.swatchBtn}
-                  style={swatchStyle}
-                  aria-label={tx(preset.label)}
-                  title={tx(preset.label)}
-                  aria-pressed={active}
-                  onClick={() =>
-                    commitSource(
-                      setFlowchartEdgeLinkStyle(
-                        source,
-                        selectedEdge.index,
-                        preset.id === "default" ? null : { stroke: preset.stroke },
-                      ),
-                    )
-                  }
-                />
-              );
-            })}
+          {/* 5. Arrowhead popover (Arrow / Both / None / Circle / Cross) */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.shapePickerTrigger,
+                activeInspectorMenu === "edgeArrow" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Arrowhead")}
+              title={tx("Arrowhead")}
+              aria-expanded={activeInspectorMenu === "edgeArrow"}
+              aria-haspopup="menu"
+              onClick={() => setActiveInspectorMenu((m) => (m === "edgeArrow" ? null : "edgeArrow"))}
+            >
+              <ArrowheadGlyph arrowhead={selectedEdge.arrowhead} />
+              <span className={styles.shapeCaret} aria-hidden="true">
+                ▾
+              </span>
+            </button>
+            {activeInspectorMenu === "edgeArrow" && (
+              <div role="menu" aria-label={tx("Arrowhead")} className={clsx(styles.popoverPanel, popoverPosClass)}>
+                <div className={styles.inspectorSection}>
+                  {EDGE_ARROWHEADS.map((ar) => (
+                    <button
+                      key={ar.id}
+                      type="button"
+                      className={clsx(styles.toolBtn, selectedEdge.arrowhead === ar.id && styles.toolBtnActive)}
+                      aria-pressed={selectedEdge.arrowhead === ar.id}
+                      onClick={() => {
+                        commitSource(setFlowchartEdgeStyle(source, selectedEdge.index, { arrowhead: ar.id }));
+                        setActiveInspectorMenu(null);
+                      }}
+                    >
+                      <ArrowheadGlyph arrowhead={ar.id} />
+                      <span>{tx(ar.label)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <span className={styles.toolbarSep} />
@@ -2335,16 +3236,6 @@ export function MermaidVisualEditor({
             <button type="button" className={styles.toolBtn} onClick={() => openInlineLabelForEdge(selectedEdge.index)}>
               <Icon name="edit" size={12} />
               <span>{tx("Label")}</span>
-            </button>
-            <button
-              type="button"
-              className={styles.toolBtn}
-              onClick={() =>
-                commitSource(pinCurrentNodePositions(reverseFlowchartEdge(source, selectedEdge.index), geometry))
-              }
-            >
-              <Icon name="swap-panels" size={12} />
-              <span>{tx("Reverse")}</span>
             </button>
             {hasCustomBend && (
               <button type="button" className={styles.toolBtn} onClick={() => applyEdgeRoute("auto")}>
@@ -2597,6 +3488,18 @@ export function MermaidVisualEditor({
               <button type="button" className={styles.toolBtn} onClick={() => handleAddNode("rect")}>
                 <Icon name="plus" size={12} />
                 <span>{tx("Add node")}</span>
+              </button>
+              <button
+                type="button"
+                className={styles.toolBtn}
+                aria-label={tx("Add text")}
+                title={tx("Add text")}
+                onClick={() => handleAddNode("rect", { textBox: true })}
+              >
+                <span className={styles.textTriggerGlyph} aria-hidden="true">
+                  T
+                </span>
+                <span>{tx("Text")}</span>
               </button>
               <button type="button" className={styles.toolBtn} onClick={handleWrapSubgraph}>
                 <Icon name="layers" size={12} />
@@ -2899,17 +3802,17 @@ export function MermaidVisualEditor({
                   </g>
                 )}
 
-                {/* Node hit boxes + Smart/Port snap halo + Lucidchart-style modeless 4-side hover ports */}
+                {/* Node hit boxes + Smart/Port snap halo + Lucidchart-style outside N/E/S/W hover ports */}
                 {geometry.nodes.map((node) => {
                   const isSelected = activeSelectedNodeIds.includes(node.id);
                   const isSnapTarget = snapTarget?.nodeId === node.id;
                   const showPorts = isSelected || hoveredNodeId === node.id || isSnapTarget;
-                  const ports: Array<{ side: EdgePortSide; x: number; y: number }> = [
-                    { side: "n", x: node.box.cx, y: node.box.y },
-                    { side: "e", x: node.box.x + node.box.width, y: node.box.cy },
-                    { side: "s", x: node.box.cx, y: node.box.y + node.box.height },
-                    { side: "w", x: node.box.x, y: node.box.cy },
-                  ];
+                  const ports: Array<{ side: EdgePortSide; x: number; y: number }> = (
+                    ["n", "e", "s", "w"] as const
+                  ).map((side) => {
+                    const pt = outerPortPoint(node.box, side);
+                    return { side, x: pt.x, y: pt.y };
+                  });
                   return (
                     <g
                       key={node.id}
@@ -2950,13 +3853,13 @@ export function MermaidVisualEditor({
                               <circle
                                 cx={p.x}
                                 cy={p.y}
-                                r={isSnappedPort ? 6.5 : 5}
+                                r={isSnappedPort ? 6 : 4.5}
                                 className={clsx(styles.portHandle, isSnappedPort && styles.portHandleSnapped)}
                               />
                               <circle
                                 cx={p.x}
                                 cy={p.y}
-                                r={11}
+                                r={12}
                                 className={styles.portHitArea}
                                 data-port-node={node.id}
                                 data-port-side={p.side}
@@ -2997,7 +3900,18 @@ export function MermaidVisualEditor({
                         />
                       </g>
                       <g className={styles.bendGroup}>
-                        <circle cx={edge.control.x} cy={edge.control.y} r={4.5} className={styles.bendHandle} />
+                        {edge.route === "elbow" && (edge.elbowAxis === "x" || edge.elbowAxis === "y") ? (
+                          <rect
+                            x={edge.control.x - (edge.elbowAxis === "y" ? 7 : 3)}
+                            y={edge.control.y - (edge.elbowAxis === "y" ? 3 : 7)}
+                            width={edge.elbowAxis === "y" ? 14 : 6}
+                            height={edge.elbowAxis === "y" ? 6 : 14}
+                            rx={3}
+                            className={styles.elbowPillHandle}
+                          />
+                        ) : (
+                          <circle cx={edge.control.x} cy={edge.control.y} r={4.5} className={styles.bendHandle} />
+                        )}
                         <circle
                           cx={edge.control.x}
                           cy={edge.control.y}
@@ -3248,6 +4162,21 @@ export function MermaidVisualEditor({
                       <Icon name="plus" size={12} />
                       <span>{tx("Add node")}</span>
                     </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={styles.contextMenuItem}
+                      onClick={() => {
+                        const pt = contextMenu.svgPt;
+                        setContextMenu(null);
+                        handleAddNode("rect", { atPoint: pt, autoEdit: true, textBox: true });
+                      }}
+                    >
+                      <span className={styles.textTriggerGlyph} aria-hidden="true">
+                        T
+                      </span>
+                      <span>{tx("Add text")}</span>
+                    </button>
                     {hasCopiedNodes && (
                       <button
                         type="button"
@@ -3320,7 +4249,11 @@ export function MermaidVisualEditor({
                       inlineLabelActiveRef.current.draft = nextVal;
                     }
                   }}
-                  onBlur={commitInlineLabel}
+                  onBlur={(e) => {
+                    const nextFocused = e.relatedTarget as HTMLElement | null;
+                    if (nextFocused?.closest("[data-mermaid-text-toolbar]")) return;
+                    commitInlineLabel();
+                  }}
                   onKeyDown={(e) => {
                     e.stopPropagation();
                     if (e.key === "Escape") {
@@ -3426,30 +4359,121 @@ export function MermaidVisualEditor({
               <div className={styles.expandedBody}>
                 {kind.mode === "flowchart" && editable && (
                   <div className={styles.paletteRail} role="region" aria-label={tx("Shapes")}>
-                    <span className={styles.paletteTitle}>{tx("Shapes")}</span>
-                    {FLOWCHART_SHAPES.map((shape) => (
+                    {/* Lucidchart Shapes flyout (3×3 grid) */}
+                    <div className={styles.railItemWrap} data-mermaid-rail-flyout="">
                       <button
-                        key={shape}
                         type="button"
-                        draggable
-                        className={styles.shapeBtn}
-                        aria-label={tx(SHAPE_LABELS[shape])}
-                        title={tx(SHAPE_LABELS[shape])}
-                        onDragStart={handlePaletteDragStart(shape)}
-                        onClick={() => handleAddNode(shape)}
+                        className={clsx(styles.railBtn, activeRailFlyout === "shapes" && styles.toolBtnActive)}
+                        aria-label={tx("Insert shape")}
+                        title={tx("Shapes")}
+                        aria-expanded={activeRailFlyout === "shapes"}
+                        aria-haspopup="menu"
+                        onClick={() => setActiveRailFlyout((f) => (f === "shapes" ? null : "shapes"))}
                       >
-                        <ShapeGlyph shape={shape} />
+                        <ShapesRailGlyph />
                       </button>
-                    ))}
-                    <span className={styles.paletteSep} />
+                      {activeRailFlyout === "shapes" && (
+                        <div
+                          role="menu"
+                          aria-label={tx("Shapes")}
+                          className={clsx(styles.railFlyout, styles.railShapesFlyout)}
+                        >
+                          {SHAPE_GROUPS.map((group) => (
+                            <div key={group.label} className={styles.shapeGroup}>
+                              <span className={styles.shapeGroupTitle}>{tx(group.label)}</span>
+                              <div className={styles.shapeGrid}>
+                                {group.shapes.map((shape) => (
+                                  <button
+                                    key={shape}
+                                    type="button"
+                                    draggable
+                                    className={styles.shapeBtn}
+                                    aria-label={tx(SHAPE_LABELS[shape])}
+                                    title={tx(SHAPE_LABELS[shape])}
+                                    onDragStart={handlePaletteDragStart(shape)}
+                                    onClick={() => {
+                                      handleAddNode(shape);
+                                      setActiveRailFlyout(null);
+                                    }}
+                                  >
+                                    <ShapeGlyph shape={shape} />
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Text box tool (`T`) */}
                     <button
                       type="button"
-                      className={styles.shapeBtn}
+                      draggable
+                      className={styles.railBtn}
+                      aria-label={tx("Add text")}
+                      title={tx("Add text")}
+                      onDragStart={handlePaletteDragStart("text")}
+                      onClick={() => handleAddNode("rect", { textBox: true })}
+                    >
+                      <span className={styles.textTriggerGlyph} aria-hidden="true">
+                        T
+                      </span>
+                    </button>
+
+                    {/* Default Line route flyout (`↗` Elbow / Curved / Straight) */}
+                    <div className={styles.railItemWrap} data-mermaid-rail-flyout="">
+                      <button
+                        type="button"
+                        className={clsx(styles.railBtn, activeRailFlyout === "line" && styles.toolBtnActive)}
+                        aria-label={tx("Default line route")}
+                        title={tx("Default line route")}
+                        aria-expanded={activeRailFlyout === "line"}
+                        aria-haspopup="menu"
+                        onClick={() => setActiveRailFlyout((f) => (f === "line" ? null : "line"))}
+                      >
+                        <RouteGlyph route={defaultEdgeRoute} />
+                      </button>
+                      {activeRailFlyout === "line" && (
+                        <div
+                          role="menu"
+                          aria-label={tx("Default line route")}
+                          className={clsx(styles.railFlyout, styles.railMenuList)}
+                        >
+                          {(["straight", "elbow", "curved"] as const).map((rt) => (
+                            <button
+                              key={rt}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={defaultEdgeRoute === rt}
+                              className={clsx(
+                                styles.contextMenuItem,
+                                defaultEdgeRoute === rt && styles.railMenuItemActive,
+                              )}
+                              onClick={() => {
+                                setDefaultEdgeRoute(rt);
+                                setActiveRailFlyout(null);
+                              }}
+                            >
+                              <RouteGlyph route={rt} />
+                              <span>{tx(rt === "straight" ? "Straight" : rt === "elbow" ? "Elbow" : "Curved")}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <span className={styles.paletteSep} />
+
+                    {/* Subgraph container */}
+                    <button
+                      type="button"
+                      className={styles.railBtn}
                       aria-label={tx("Subgraph")}
                       title={tx("Subgraph")}
                       onClick={handleWrapSubgraph}
                     >
-                      <Icon name="layers" size={13} />
+                      <Icon name="layers" size={14} />
                     </button>
                   </div>
                 )}

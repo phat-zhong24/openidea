@@ -32,6 +32,7 @@ import {
   setFlowchartEdgeStyle,
   setFlowchartNodeShape,
   setFlowchartNodeStyle,
+  toggleInlineLabelTag,
   wrapNodesInSubgraph,
   writeMermaidLayout,
 } from "./mermaidVisualModel";
@@ -342,6 +343,59 @@ describe("flowchart parser and surgical Phase 1 & 2 rewriter", () => {
     // Move B out to root
     src = moveNodeToSubgraph(src, "B", null);
     expect(parseFlowchart(src)!.subgraphs.find((s) => s.id === "sg2")!.nodeIds).toEqual(["C"]);
+  });
+
+  it("parses, formats, renames, and converts Mermaid v12 @{ shape: ... } shapes and text styling properties", () => {
+    let src = [
+      "flowchart LR",
+      '  A@{ shape: cloud, label: "AWS: prod, us-east" } --> B@{ shape: document, label: "API Spec" }',
+      '  C@{ shape: hourglass, label: "Collate" }',
+    ].join("\n");
+
+    const model = parseFlowchart(src)!;
+    expect(model.nodes).toHaveLength(3);
+    expect(model.nodes[0]).toMatchObject({ id: "A", shape: "cloud", label: "AWS: prod, us-east" });
+    expect(model.nodes[1]).toMatchObject({ id: "B", shape: "doc", label: "API Spec" });
+    // Unrecognized Mermaid v12 shapes preserve rawShape on label rename
+    expect(model.nodes[2]).toMatchObject({ id: "C", rawShape: "hourglass", label: "Collate" });
+
+    src = renameFlowchartNode(src, "C", "Merge batch");
+    expect(src).toContain('C@{ shape: hourglass, label: "Merge batch" }');
+
+    // Converting an extended shape back to a classic shape emits classic Mermaid brackets
+    src = setFlowchartNodeShape(src, "B", "diamond");
+    expect(src).toContain("B{API Spec}");
+
+    // Converting a classic shape to an extended Mermaid v12 shape emits @{ shape: ... }
+    src = setFlowchartNodeShape(src, "B", "docs");
+    expect(src).toContain('B@{ shape: docs, label: "API Spec" }');
+
+    // Text formatting properties round-trip cleanly in `style`
+    src = setFlowchartNodeStyle(src, "A", {
+      fontFamily: "monospace",
+      fontSize: "15px",
+      fontWeight: "bold",
+      fontStyle: "italic",
+      textDecoration: "underline",
+      textAlign: "left",
+    });
+    expect(src).toContain(
+      "style A font-family:monospace,font-size:15px,font-weight:bold,font-style:italic,text-decoration:underline,text-align:left",
+    );
+    expect(parseFlowchart(src)!.nodes[0]!.style).toMatchObject({
+      fontFamily: "monospace",
+      fontSize: "15px",
+      fontWeight: "bold",
+      fontStyle: "italic",
+      textDecoration: "underline",
+      textAlign: "left",
+    });
+
+    // Inline substring HTML tag toggle wraps and unwraps cleanly
+    const wrapped = toggleInlineLabelTag("Hello World", 6, 11, "b");
+    expect(wrapped).toEqual({ text: "Hello <b>World</b>", start: 9, end: 14 });
+    const unwrapped = toggleInlineLabelTag(wrapped.text, wrapped.start, wrapped.end, "b");
+    expect(unwrapped).toEqual({ text: "Hello World", start: 6, end: 11 });
   });
 });
 

@@ -198,9 +198,10 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.pointerMove(overlay, { button: 0, clientX: 300, clientY: 160 });
     fireEvent.pointerUp(overlay, { button: 0, clientX: 300, clientY: 160 });
 
-    // Bulk apply Amber color to both selected nodes at once
-    await waitFor(() => expect(screen.getByRole("region", { name: "Node properties" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Amber" }));
+    // Bulk apply Amber color to both selected nodes at once (via Fill color popover)
+    const nodeInspector = await waitFor(() => screen.getByRole("region", { name: "Node properties" }));
+    fireEvent.click(within(nodeInspector).getByRole("button", { name: "Fill color" }));
+    fireEvent.click(within(nodeInspector).getByRole("button", { name: "Amber" }));
     await waitFor(() => {
       expect(view.state.doc.toString()).toContain("style A fill:#fef3c7");
       expect(view.state.doc.toString()).toContain("style B fill:#fef3c7");
@@ -258,12 +259,14 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.click(within(shapeMenu).getByRole("menuitemradio", { name: "Diamond" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("A{Start}"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Blue" }));
+    fireEvent.click(within(nodeInspector).getByRole("button", { name: "Fill color" }));
+    fireEvent.click(within(nodeInspector).getByRole("button", { name: "Blue" }));
     await waitFor(() =>
       expect(view.state.doc.toString()).toContain("style A fill:#dbeafe,stroke:#2563eb,color:#1e3a8a"),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Dashed" }));
+    fireEvent.click(within(nodeInspector).getByRole("button", { name: "Border style" }));
+    fireEvent.click(within(nodeInspector).getByRole("button", { name: "Dashed" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("stroke-dasharray:5 5"));
 
     // Double-click node A -> multi-line inline rename (Enter adds a newline; Cmd+Enter commits <br/>)
@@ -289,17 +292,20 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.click(nodeInspector.querySelectorAll("button")[nodeInspector.querySelectorAll("button").length - 2]!);
     await waitFor(() => expect(view.state.doc.toString()).toContain('subgraph sg1 ["Group"]'));
 
-    // Select edge 0 -> change to Thick + Both + Green + label
+    // Select edge 0 -> change to Thick + Both + Green via compact popovers
     const hitEdge0 = overlay.querySelector<SVGPathElement>('[data-hit-edge="0"]')!;
     fireEvent.pointerDown(hitEdge0, { button: 0, clientX: 150, clientY: 80 });
     fireEvent.pointerUp(overlay, { button: 0, clientX: 150, clientY: 80 });
 
-    await waitFor(() => expect(screen.getByRole("region", { name: "Edge properties" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Thick" }));
+    const edgeInspector = await waitFor(() => screen.getByRole("region", { name: "Edge properties" }));
+    fireEvent.click(within(edgeInspector).getByRole("button", { name: "Line style" }));
+    fireEvent.click(within(edgeInspector).getByRole("button", { name: "Thick" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("==>"));
-    fireEvent.click(screen.getByRole("button", { name: "Both" }));
+    fireEvent.click(within(edgeInspector).getByRole("button", { name: "Arrowhead" }));
+    fireEvent.click(within(edgeInspector).getByRole("button", { name: "Both" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("<==>"));
-    fireEvent.click(screen.getByRole("button", { name: "Green" }));
+    fireEvent.click(within(edgeInspector).getByRole("button", { name: "Line color" }));
+    fireEvent.click(within(edgeInspector).getByRole("button", { name: "Green" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("linkStyle 0 stroke:#16a34a"));
 
     // Add node via toolbar + Undo via Ctrl+Z on canvas
@@ -389,8 +395,10 @@ describe("MermaidVisualEditor in Live Preview", () => {
     expect(within(dialog).queryByRole("button", { name: "Add node" })).toBeNull();
     expect(dialog.querySelector("[data-mermaid-viewport-hud]")).not.toBeNull();
 
-    // Click Hexagon in left palette adds a Hexagon node
-    fireEvent.click(screen.getByRole("region", { name: "Shapes" }).querySelector('button[aria-label="Hexagon"]')!);
+    // Open Shapes flyout in left rail and click Hexagon to add a Hexagon node
+    const leftRail = screen.getByRole("region", { name: "Shapes" });
+    fireEvent.click(within(leftRail).getByRole("button", { name: "Insert shape" }));
+    fireEvent.click(within(leftRail).getByRole("button", { name: "Hexagon" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("D{{New node}}"));
 
     // Node inspector in Expanded Canvas uses collapsed Change shape dropdown (never duplicating the 9 left-rail shapes)
@@ -534,9 +542,11 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.pointerUp(hitEdge0, { button: 0, clientX: 150, clientY: 80 });
 
     const edgeInspector = await waitFor(() => rendered.container.querySelector('[data-mermaid-inspector="edge"]')!);
+    fireEvent.click(within(edgeInspector as HTMLElement).getByRole("button", { name: "Route" }));
     fireEvent.click(within(edgeInspector as HTMLElement).getByRole("button", { name: "Straight" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain('"route":"straight"'));
 
+    fireEvent.click(within(edgeInspector as HTMLElement).getByRole("button", { name: "Route" }));
     fireEvent.click(within(edgeInspector as HTMLElement).getByRole("button", { name: "Elbow" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain('"route":"elbow"'));
 
@@ -816,5 +826,72 @@ describe("MermaidVisualEditor in Live Preview", () => {
       expect(rootEl).toHaveAttribute("data-edit-mode", "reading");
       expect(view.state.doc.toString()).toContain("A[Web Client]");
     });
+  });
+
+  it("supports floating Text toolbar (font, size, bold/italic/underline, alignment, substring tags), Text Box (T), Left Rail Line flyout, and Mermaid v12 extended shapes", async () => {
+    const doc = ["```mermaid", "flowchart LR", "  A[Hello World] --> B[Service]", "```", ""].join("\n");
+    const { view, rendered } = mountDoc(doc);
+
+    await waitFor(() => expect(rendered.container.querySelector("[data-md-mermaid-preview] svg")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+    const overlay = await waitFor(() => {
+      const el = rendered.container.querySelector<SVGSVGElement>("[data-mermaid-overlay]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    mockSvgBounds(overlay);
+
+    // 1. Add Text Box (`T`) -> borderless node with fill:none,stroke:none
+    fireEvent.click(screen.getByRole("button", { name: "Add text" }));
+    await waitFor(() => {
+      const text = view.state.doc.toString();
+      expect(text).toContain("C[Text]");
+      expect(text).toContain("style C fill:none,stroke:none");
+    });
+    // Close the auto-opened inline editor on C
+    fireEvent.keyDown(await waitFor(() => screen.getByLabelText("Diagram label")), { key: "Escape" });
+
+    // 2. Double-click node A -> floating Text formatting toolbar appears automatically
+    fireEvent.doubleClick(overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!);
+    const labelInput = await waitFor(() => screen.getByLabelText<HTMLTextAreaElement>("Diagram label"));
+    const textBar = await waitFor(() => rendered.container.querySelector<HTMLElement>("[data-mermaid-text-toolbar]")!);
+    expect(textBar).toBeInTheDocument();
+
+    // Change font family, font size, alignment, and text color without closing the inline editor
+    fireEvent.change(within(textBar).getByLabelText("Font"), { target: { value: "serif" } });
+    fireEvent.change(within(textBar).getByLabelText("Font size"), { target: { value: "18px" } });
+    fireEvent.click(within(textBar).getByRole("button", { name: "Align left" }));
+    fireEvent.click(within(textBar).getByRole("button", { name: "Text color: Rose" }));
+    await waitFor(() => {
+      const text = view.state.doc.toString();
+      expect(text).toContain("font-family:serif");
+      expect(text).toContain("font-size:18px");
+      expect(text).toContain("text-align:left");
+      expect(text).toContain("color:#be123c");
+    });
+
+    // Select substring "World" in textarea and click Bold -> wraps only "World" in <b>World</b>
+    labelInput.setSelectionRange(6, 11);
+    fireEvent.click(within(textBar).getByRole("button", { name: "Bold" }));
+    expect(labelInput.value).toBe("Hello <b>World</b>");
+    fireEvent.keyDown(labelInput, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(view.state.doc.toString()).toContain('A["Hello <b>World</b>"]'));
+
+    // 3. Open Expanded Focus Canvas -> Left Rail Shapes flyout has Standard / Flowchart / System sections -> insert Cloud (`@{ shape: cloud }`)
+    fireEvent.click(screen.getByRole("button", { name: "Expand diagram" }));
+    const dialog = await waitFor(() => screen.getByRole("dialog", { name: "Mermaid visual editor" }));
+    const leftRail = within(dialog).getByRole("region", { name: "Shapes" });
+    fireEvent.click(within(leftRail).getByRole("button", { name: "Insert shape" }));
+    fireEvent.click(within(leftRail).getByRole("button", { name: "Cloud" }));
+    await waitFor(() => expect(view.state.doc.toString()).toContain('D@{ shape: cloud, label: "New node" }'));
+
+    // 4. Switch Default line route in Left Rail Line flyout to Curved, then convert selected node D to Document via Change shape
+    fireEvent.click(within(leftRail).getByRole("button", { name: "Default line route" }));
+    fireEvent.click(within(leftRail).getByRole("menuitemradio", { name: "Curved" }));
+    const nodeInspector = within(dialog).getByRole("region", { name: "Node properties" });
+    fireEvent.click(within(nodeInspector).getByRole("button", { name: "Change shape" }));
+    fireEvent.click(within(nodeInspector).getByRole("menuitemradio", { name: "Document" }));
+    await waitFor(() => expect(view.state.doc.toString()).toContain('D@{ shape: doc, label: "New node" }'));
   });
 });

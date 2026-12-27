@@ -30,7 +30,7 @@ export interface MermaidDiagramKind {
 
 export type FlowchartDirection = "TD" | "TB" | "LR" | "RL" | "BT";
 
-export type FlowchartNodeShape =
+export type BasicFlowchartNodeShape =
   | "rect"
   | "rounded"
   | "stadium"
@@ -41,9 +41,36 @@ export type FlowchartNodeShape =
   | "subroutine"
   | "parallelogram";
 
+export type ExtendedFlowchartNodeShape =
+  | "doc"
+  | "docs"
+  | "sl-rect"
+  | "h-cyl"
+  | "win-pane"
+  | "flag"
+  | "trap-t"
+  | "delay"
+  | "bow-rect"
+  | "tri"
+  | "flip-tri"
+  | "cross-circ"
+  | "curv-trap"
+  | "notch-rect"
+  | "brace";
+
+export type SystemFlowchartNodeShape = "cloud" | "person" | "folder" | "browser" | "console" | "bolt";
+
+export type FlowchartNodeShape =
+  | BasicFlowchartNodeShape
+  | ExtendedFlowchartNodeShape
+  | SystemFlowchartNodeShape
+  | "text";
+
 export type FlowchartEdgeLineStyle = "solid" | "dashed" | "thick" | "invisible";
 
 export type FlowchartEdgeArrowhead = "arrow" | "bidirectional" | "open" | "circle" | "cross";
+
+export type FlowchartTextAlign = "left" | "center" | "right";
 
 export interface FlowchartNodeStyle {
   fill?: string;
@@ -51,6 +78,12 @@ export interface FlowchartNodeStyle {
   color?: string;
   strokeWidth?: string;
   strokeDasharray?: string;
+  fontFamily?: string;
+  fontSize?: string;
+  fontWeight?: string;
+  fontStyle?: string;
+  textDecoration?: string;
+  textAlign?: FlowchartTextAlign;
 }
 
 export interface FlowchartEdgeLinkStyle {
@@ -62,6 +95,8 @@ export interface FlowchartNode {
   id: string;
   label: string;
   shape: FlowchartNodeShape;
+  /** Preserves an unrecognized Mermaid v12 `@{ shape: ... }` name on label edits. */
+  rawShape?: string;
   explicitShape: boolean;
   lineIndex: number;
   startCol: number;
@@ -142,7 +177,7 @@ export interface FallbackLabelItem {
 
 export const LAYOUT_COMMENT_PREFIX = "%% openidea-layout:";
 
-const SHAPE_DELIMITERS: Record<FlowchartNodeShape, [string, string]> = {
+const SHAPE_DELIMITERS: Record<BasicFlowchartNodeShape, [string, string]> = {
   rect: ["[", "]"],
   rounded: ["(", ")"],
   stadium: ["([", "])"],
@@ -155,7 +190,7 @@ const SHAPE_DELIMITERS: Record<FlowchartNodeShape, [string, string]> = {
 };
 
 /** Ordered longest-first so two-character delimiters match before single-character ones. */
-const SHAPE_MATCH_ORDER: ReadonlyArray<{ shape: FlowchartNodeShape; open: string; close: string }> = [
+const SHAPE_MATCH_ORDER: ReadonlyArray<{ shape: BasicFlowchartNodeShape; open: string; close: string }> = [
   { shape: "stadium", open: "([", close: "])" },
   { shape: "cylinder", open: "[(", close: ")]" },
   { shape: "hexagon", open: "{{", close: "}}" },
@@ -167,7 +202,7 @@ const SHAPE_MATCH_ORDER: ReadonlyArray<{ shape: FlowchartNodeShape; open: string
   { shape: "diamond", open: "{", close: "}" },
 ];
 
-export const FLOWCHART_SHAPES: readonly FlowchartNodeShape[] = [
+export const BASIC_FLOWCHART_SHAPES: readonly BasicFlowchartNodeShape[] = [
   "rect",
   "rounded",
   "stadium",
@@ -178,6 +213,134 @@ export const FLOWCHART_SHAPES: readonly FlowchartNodeShape[] = [
   "subroutine",
   "parallelogram",
 ];
+
+export const EXTENDED_FLOWCHART_SHAPES: readonly ExtendedFlowchartNodeShape[] = [
+  "doc",
+  "docs",
+  "sl-rect",
+  "h-cyl",
+  "win-pane",
+  "flag",
+  "trap-t",
+  "delay",
+  "bow-rect",
+  "tri",
+  "flip-tri",
+  "cross-circ",
+  "curv-trap",
+  "notch-rect",
+  "brace",
+];
+
+export const SYSTEM_FLOWCHART_SHAPES: readonly SystemFlowchartNodeShape[] = [
+  "cloud",
+  "person",
+  "folder",
+  "browser",
+  "console",
+  "bolt",
+];
+
+export const FLOWCHART_SHAPES: readonly FlowchartNodeShape[] = [
+  ...BASIC_FLOWCHART_SHAPES,
+  ...EXTENDED_FLOWCHART_SHAPES,
+  ...SYSTEM_FLOWCHART_SHAPES,
+];
+
+const MERMAID_SHAPE_ALIASES: Record<string, FlowchartNodeShape> = {
+  // Basic 9 shapes & their Mermaid v12 aliases
+  rect: "rect",
+  proc: "rect",
+  process: "rect",
+  rectangle: "rect",
+  rounded: "rounded",
+  event: "rounded",
+  stadium: "stadium",
+  terminal: "stadium",
+  pill: "stadium",
+  diam: "diamond",
+  diamond: "diamond",
+  decision: "diamond",
+  question: "diamond",
+  cyl: "cylinder",
+  db: "cylinder",
+  database: "cylinder",
+  cylinder: "cylinder",
+  hex: "hexagon",
+  hexagon: "hexagon",
+  prepare: "hexagon",
+  circle: "circle",
+  circ: "circle",
+  "fr-rect": "subroutine",
+  subprocess: "subroutine",
+  subproc: "subroutine",
+  "framed-rectangle": "subroutine",
+  subroutine: "subroutine",
+  "lean-r": "parallelogram",
+  "lean-right": "parallelogram",
+  "in-out": "parallelogram",
+  // Flowchart extended shapes (Mermaid v11.3+ / v12 `@{ shape: ... }`)
+  doc: "doc",
+  document: "doc",
+  docs: "docs",
+  documents: "docs",
+  "st-doc": "docs",
+  "stacked-document": "docs",
+  "sl-rect": "sl-rect",
+  "manual-input": "sl-rect",
+  "sloped-rectangle": "sl-rect",
+  "h-cyl": "h-cyl",
+  das: "h-cyl",
+  "horizontal-cylinder": "h-cyl",
+  "win-pane": "win-pane",
+  "internal-storage": "win-pane",
+  "window-pane": "win-pane",
+  flag: "flag",
+  "paper-tape": "flag",
+  "trap-t": "trap-t",
+  manual: "trap-t",
+  "trapezoid-top": "trap-t",
+  "inv-trapezoid": "trap-t",
+  delay: "delay",
+  "half-rounded-rectangle": "delay",
+  "bow-rect": "bow-rect",
+  "stored-data": "bow-rect",
+  "bow-tie-rectangle": "bow-rect",
+  tri: "tri",
+  extract: "tri",
+  triangle: "tri",
+  "flip-tri": "flip-tri",
+  "manual-file": "flip-tri",
+  "flipped-triangle": "flip-tri",
+  "cross-circ": "cross-circ",
+  summary: "cross-circ",
+  "crossed-circle": "cross-circ",
+  "curv-trap": "curv-trap",
+  "curved-trapezoid": "curv-trap",
+  display: "curv-trap",
+  "notch-rect": "notch-rect",
+  card: "notch-rect",
+  "notched-rectangle": "notch-rect",
+  brace: "brace",
+  comment: "brace",
+  "brace-l": "brace",
+  // System & architecture shapes
+  cloud: "cloud",
+  person: "person",
+  folder: "folder",
+  directory: "folder",
+  browser: "browser",
+  console: "console",
+  bolt: "bolt",
+  "com-link": "bolt",
+  "lightning-bolt": "bolt",
+  // Native text block
+  text: "text",
+};
+
+function isBasicShape(shape: FlowchartNodeShape): shape is BasicFlowchartNodeShape {
+  return Object.prototype.hasOwnProperty.call(SHAPE_DELIMITERS, shape);
+}
 
 // ---------------------------------------------------------------------------
 // Diagram kind detection
@@ -430,8 +593,13 @@ export function editableTextToMermaidLabel(text: string): string {
     .join("<br/>");
 }
 
-export function formatFlowchartLabel(label: string, shape: FlowchartNodeShape): string {
+export function formatFlowchartLabel(label: string, shape: FlowchartNodeShape, rawShape?: string): string {
   const trimmed = editableTextToMermaidLabel(label);
+  if (rawShape || !isBasicShape(shape)) {
+    const shapeName = rawShape || shape;
+    const escaped = trimmed.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return `@{ shape: ${shapeName}, label: "${escaped}" }`;
+  }
   const [open, close] = SHAPE_DELIMITERS[shape];
   // Quote labels containing delimiters, arrows, pipes, or leading/trailing syntax chars.
   const needsQuotes =
@@ -446,17 +614,71 @@ export function formatFlowchartLabel(label: string, shape: FlowchartNodeShape): 
   return `${open}${safe}${close}`;
 }
 
-export function formatFlowchartNodeToken(id: string, label: string, shape: FlowchartNodeShape): string {
-  return `${id}${formatFlowchartLabel(label, shape)}`;
+export function formatFlowchartNodeToken(
+  id: string,
+  label: string,
+  shape: FlowchartNodeShape,
+  rawShape?: string,
+): string {
+  return `${id}${formatFlowchartLabel(label, shape, rawShape)}`;
 }
 
 interface ParsedNodeToken {
   id: string;
   label: string;
   shape: FlowchartNodeShape;
+  rawShape?: string;
   explicitShape: boolean;
   startCol: number;
   endCol: number;
+}
+
+function unquoteMetaValue(raw: string): string {
+  const t = raw.trim();
+  if (t.length >= 2 && ((t[0] === '"' && t[t.length - 1] === '"') || (t[0] === "'" && t[t.length - 1] === "'"))) {
+    const quote = t[0]!;
+    const inner = t.slice(1, -1);
+    return quote === '"' ? inner.replace(/\\"/g, '"').replace(/\\\\/g, "\\") : inner.replace(/\\'/g, "'");
+  }
+  return t;
+}
+
+function parseMermaidShapeMeta(body: string): { shapeName?: string; label?: string } {
+  const entries: string[] = [];
+  let cur = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
+    if (quote) {
+      cur += ch;
+      if (ch === quote && body[i - 1] !== "\\") quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === ",") {
+      entries.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) entries.push(cur);
+
+  let shapeName: string | undefined;
+  let label: string | undefined;
+  for (const entry of entries) {
+    const colon = entry.indexOf(":");
+    if (colon === -1) continue;
+    const key = entry.slice(0, colon).trim().toLowerCase();
+    const val = unquoteMetaValue(entry.slice(colon + 1));
+    if (key === "shape" && val) shapeName = val.toLowerCase();
+    else if (key === "label") label = val;
+  }
+  return { shapeName, label };
 }
 
 function readNodeTokenAt(line: string, start: number): ParsedNodeToken | null {
@@ -474,6 +696,39 @@ function readNodeTokenAt(line: string, start: number): ParsedNodeToken | null {
   }
   const id = line.slice(idStart, i);
   if (!id) return null;
+
+  // Check for Mermaid v11.3+ / v12 `@{ shape: ..., label: "..." }` node metadata syntax.
+  if (line.startsWith("@{", i)) {
+    let j = i + 2;
+    let quote: '"' | "'" | null = null;
+    while (j < line.length) {
+      const ch = line[j]!;
+      if (quote) {
+        if (ch === quote && line[j - 1] !== "\\") quote = null;
+        j++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        j++;
+        continue;
+      }
+      if (ch === "}") {
+        const meta = parseMermaidShapeMeta(line.slice(i + 2, j));
+        const mapped = meta.shapeName ? MERMAID_SHAPE_ALIASES[meta.shapeName] : undefined;
+        return {
+          id,
+          label: meta.label !== undefined ? meta.label : id,
+          shape: mapped ?? "rect",
+          ...(meta.shapeName && !mapped ? { rawShape: meta.shapeName } : {}),
+          explicitShape: true,
+          startCol: idStart,
+          endCol: j + 1,
+        };
+      }
+      j++;
+    }
+  }
 
   // Check for shape delimiter immediately following the identifier.
   for (const entry of SHAPE_MATCH_ORDER) {
@@ -714,6 +969,15 @@ function parseStyleProps(raw: string): FlowchartNodeStyle {
     else if (key === "color") out.color = val;
     else if (key === "stroke-width") out.strokeWidth = val;
     else if (key === "stroke-dasharray") out.strokeDasharray = val;
+    else if (key === "font-family") out.fontFamily = val;
+    else if (key === "font-size") out.fontSize = val;
+    else if (key === "font-weight") out.fontWeight = val;
+    else if (key === "font-style") out.fontStyle = val;
+    else if (key === "text-decoration") out.textDecoration = val;
+    else if (key === "text-align") {
+      const lower = val.toLowerCase();
+      if (lower === "left" || lower === "center" || lower === "right") out.textAlign = lower;
+    }
   }
   return out;
 }
@@ -725,7 +989,45 @@ function serializeStyleProps(style: FlowchartNodeStyle): string {
   if (style.color) parts.push(`color:${style.color}`);
   if (style.strokeWidth) parts.push(`stroke-width:${style.strokeWidth}`);
   if (style.strokeDasharray) parts.push(`stroke-dasharray:${style.strokeDasharray}`);
+  if (style.fontFamily) parts.push(`font-family:${style.fontFamily}`);
+  if (style.fontSize) parts.push(`font-size:${style.fontSize}`);
+  if (style.fontWeight) parts.push(`font-weight:${style.fontWeight}`);
+  if (style.fontStyle) parts.push(`font-style:${style.fontStyle}`);
+  if (style.textDecoration) parts.push(`text-decoration:${style.textDecoration}`);
+  if (style.textAlign) parts.push(`text-align:${style.textAlign}`);
   return parts.join(",");
+}
+
+/** Wraps or unwraps a selected range in an inline label with a safe Mermaid HTML tag (`b`, `i`, `u`, `s`). */
+export function toggleInlineLabelTag(
+  text: string,
+  start: number,
+  end: number,
+  tag: "b" | "i" | "u" | "s",
+): { text: string; start: number; end: number } {
+  const open = `<${tag}>`;
+  const close = `</${tag}>`;
+  const s = Math.max(0, Math.min(start, text.length));
+  const e = Math.max(s, Math.min(end, text.length));
+  if (s === e) return { text, start: s, end: e };
+
+  const selected = text.slice(s, e);
+  // Case 1: selection already starts with `<tag>` and ends with `</tag>`
+  if (selected.startsWith(open) && selected.endsWith(close) && selected.length >= open.length + close.length) {
+    const inner = selected.slice(open.length, selected.length - close.length);
+    return { text: text.slice(0, s) + inner + text.slice(e), start: s, end: s + inner.length };
+  }
+  // Case 2: tags sit immediately outside the selection
+  if (text.slice(Math.max(0, s - open.length), s) === open && text.slice(e, e + close.length) === close) {
+    const nextStart = s - open.length;
+    return {
+      text: text.slice(0, nextStart) + selected + text.slice(e + close.length),
+      start: nextStart,
+      end: nextStart + selected.length,
+    };
+  }
+  const wrapped = `${open}${selected}${close}`;
+  return { text: text.slice(0, s) + wrapped + text.slice(e), start: s + open.length, end: e + open.length };
 }
 
 function parseLinkStyleProps(raw: string): FlowchartEdgeLinkStyle {
@@ -798,6 +1100,7 @@ export function parseFlowchart(source: string): FlowchartModel | null {
         id: tok.id,
         label: tok.label,
         shape: tok.shape,
+        ...(tok.rawShape ? { rawShape: tok.rawShape } : {}),
         explicitShape: tok.explicitShape,
         lineIndex,
         startCol: tok.startCol,
@@ -810,6 +1113,7 @@ export function parseFlowchart(source: string): FlowchartModel | null {
       if (!existing.explicitShape && tok.explicitShape) {
         existing.label = tok.label;
         existing.shape = tok.shape;
+        existing.rawShape = tok.rawShape;
         existing.explicitShape = true;
         existing.lineIndex = lineIndex;
         existing.startCol = tok.startCol;
@@ -1094,7 +1398,7 @@ export function renameFlowchartNode(source: string, nodeId: string, newLabel: st
   if (!node) return source;
   const lines = source.split("\n");
   const line = lines[node.lineIndex]!;
-  const replacement = formatFlowchartNodeToken(node.id, newLabel, node.shape);
+  const replacement = formatFlowchartNodeToken(node.id, newLabel, node.shape, node.rawShape);
   lines[node.lineIndex] = line.slice(0, node.startCol) + replacement + line.slice(node.endCol);
   return lines.join("\n");
 }
@@ -1132,8 +1436,13 @@ export function setFlowchartNodeStyle(
 
   const merged: FlowchartNodeStyle = { ...(node.style ?? {}) };
   for (const [k, v] of Object.entries(stylePatch) as Array<[keyof FlowchartNodeStyle, string | undefined]>) {
-    if (!v) delete merged[k];
-    else merged[k] = v;
+    if (!v) {
+      delete merged[k];
+    } else if (k === "textAlign") {
+      if (v === "left" || v === "center" || v === "right") merged.textAlign = v;
+    } else {
+      merged[k] = v;
+    }
   }
   const serialized = serializeStyleProps(merged);
   if (!serialized) {
