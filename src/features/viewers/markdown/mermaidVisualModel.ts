@@ -240,6 +240,8 @@ export interface MermaidLayoutData {
   nodes: Record<string, [number, number]>;
   /** Absolute SVG-root center coordinates pinning nodes across topology changes (connect, rewire, reverse, edge delete). */
   pos?: Record<string, [number, number]>;
+  /** Custom node dimensions `[width, height]` in SVG user units. */
+  size?: Record<string, [number, number]>;
   edges?: Record<string, MermaidEdgeLayoutEntry>;
 }
 
@@ -907,6 +909,12 @@ function serializeEdgeLayout(raw: MermaidEdgeLayoutEntry): MermaidEdgeLayoutEntr
   return compact;
 }
 
+function normalizeSize(raw: unknown): [number, number] | null {
+  const pt = normalizePoint(raw);
+  if (!pt || pt[0] < 24 || pt[1] < 16) return null;
+  return pt;
+}
+
 export function parseMermaidLayout(source: string): MermaidLayoutData {
   const lines = source.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -917,6 +925,7 @@ export function parseMermaidLayout(source: string): MermaidLayoutData {
       const parsed = JSON.parse(jsonPart) as {
         nodes?: Record<string, unknown>;
         pos?: Record<string, unknown>;
+        size?: Record<string, unknown>;
         edges?: Record<string, unknown>;
       };
       const nodes: Record<string, [number, number]> = {};
@@ -933,6 +942,13 @@ export function parseMermaidLayout(source: string): MermaidLayoutData {
           if (pt) pos[k] = pt;
         }
       }
+      const size: Record<string, [number, number]> = {};
+      if (parsed && typeof parsed.size === "object" && parsed.size !== null) {
+        for (const [k, v] of Object.entries(parsed.size)) {
+          const sz = normalizeSize(v);
+          if (sz) size[k] = sz;
+        }
+      }
       const edges: Record<string, MermaidEdgeLayoutEntry> = {};
       if (parsed && typeof parsed.edges === "object" && parsed.edges !== null) {
         for (const [k, v] of Object.entries(parsed.edges)) {
@@ -943,6 +959,7 @@ export function parseMermaidLayout(source: string): MermaidLayoutData {
       return {
         nodes,
         ...(Object.keys(pos).length > 0 ? { pos } : {}),
+        ...(Object.keys(size).length > 0 ? { size } : {}),
         ...(Object.keys(edges).length > 0 ? { edges } : {}),
       };
     } catch {
@@ -957,6 +974,7 @@ export function hasMermaidLayout(source: string): boolean {
   return (
     Object.keys(layout.nodes).length > 0 ||
     (layout.pos ? Object.keys(layout.pos).length > 0 : false) ||
+    (layout.size ? Object.keys(layout.size).length > 0 : false) ||
     (layout.edges ? Object.keys(layout.edges).length > 0 : false)
   );
 }
@@ -980,6 +998,13 @@ export function writeMermaidLayout(source: string, layout: MermaidLayoutData): s
       if (clean) pos[id] = clean;
     }
   }
+  const size: Record<string, [number, number]> = {};
+  if (layout.size) {
+    for (const [id, sz] of Object.entries(layout.size)) {
+      const clean = normalizeSize(sz);
+      if (clean) size[id] = clean;
+    }
+  }
   const edges: Record<string, MermaidEdgeLayoutEntry> = {};
   if (layout.edges) {
     for (const [idx, raw] of Object.entries(layout.edges)) {
@@ -989,12 +1014,14 @@ export function writeMermaidLayout(source: string, layout: MermaidLayoutData): s
   }
   const hasNodes = Object.keys(nodes).length > 0;
   const hasPos = Object.keys(pos).length > 0;
+  const hasSize = Object.keys(size).length > 0;
   const hasEdges = Object.keys(edges).length > 0;
-  if (!hasNodes && !hasPos && !hasEdges) return clearMermaidLayout(source);
+  if (!hasNodes && !hasPos && !hasSize && !hasEdges) return clearMermaidLayout(source);
 
   const payload: MermaidLayoutData = {
     nodes,
     ...(hasPos ? { pos } : {}),
+    ...(hasSize ? { size } : {}),
     ...(hasEdges ? { edges } : {}),
   };
   const commentLine = `${LAYOUT_COMMENT_PREFIX} ${JSON.stringify(payload)}`;
@@ -1749,7 +1776,11 @@ export function setFlowchartDirection(source: string, direction: FlowchartDirect
   // Drop pinned absolute positions when the user explicitly changes diagram orientation so Dagre re-orients nodes.
   const layout = parseMermaidLayout(next);
   if (layout.pos && Object.keys(layout.pos).length > 0) {
-    return writeMermaidLayout(next, { nodes: layout.nodes, ...(layout.edges ? { edges: layout.edges } : {}) });
+    return writeMermaidLayout(next, {
+      nodes: layout.nodes,
+      ...(layout.size ? { size: layout.size } : {}),
+      ...(layout.edges ? { edges: layout.edges } : {}),
+    });
   }
   return next;
 }
@@ -1987,6 +2018,7 @@ function remapLayoutEdges(layout: MermaidLayoutData, removedEdgeIndices: Readonl
   return {
     nodes: layout.nodes,
     ...(layout.pos ? { pos: layout.pos } : {}),
+    ...(layout.size ? { size: layout.size } : {}),
     ...(Object.keys(nextEdges).length > 0 ? { edges: nextEdges } : {}),
   };
 }
@@ -2175,10 +2207,19 @@ export function deleteFlowchartNodes(source: string, nodeIds: readonly string[])
     }
     if (Object.keys(filteredPos).length > 0) nextPosLayout = filteredPos;
   }
+  let nextSizeLayout: Record<string, [number, number]> | undefined;
+  if (prevLayout.size) {
+    const filteredSize: Record<string, [number, number]> = {};
+    for (const [id, sz] of Object.entries(prevLayout.size)) {
+      if (!targetSet.has(id)) filteredSize[id] = sz;
+    }
+    if (Object.keys(filteredSize).length > 0) nextSizeLayout = filteredSize;
+  }
   const nextLayout = remapLayoutEdges(
     {
       nodes: nextNodesLayout,
       ...(nextPosLayout ? { pos: nextPosLayout } : {}),
+      ...(nextSizeLayout ? { size: nextSizeLayout } : {}),
       ...(prevLayout.edges ? { edges: prevLayout.edges } : {}),
     },
     removedEdges,
@@ -2224,13 +2265,18 @@ export function duplicateFlowchartNodes(
     }
   }
 
-  // Offset duplicated nodes slightly if layout offsets exist.
+  // Offset duplicated nodes slightly if layout offsets exist and preserve custom sizes.
   const layout = parseMermaidLayout(current);
   let touchedLayout = false;
   for (const [origId, copyId] of idMap) {
     const pt = layout.nodes[origId];
     if (pt) {
       layout.nodes[copyId] = [pt[0] + 32, pt[1] + 32];
+      touchedLayout = true;
+    }
+    const sz = layout.size?.[origId];
+    if (sz) {
+      layout.size = { ...(layout.size ?? {}), [copyId]: [sz[0], sz[1]] };
       touchedLayout = true;
     }
   }

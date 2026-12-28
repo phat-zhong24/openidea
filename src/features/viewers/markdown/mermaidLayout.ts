@@ -80,6 +80,36 @@ const ORIG_TRANSFORM_ATTR = "data-openidea-orig-transform";
 const ORIG_PATH_ATTR = "data-openidea-orig-d";
 const ORIG_VIEWBOX_ATTR = "data-openidea-orig-viewbox";
 const ORIG_MAX_WIDTH_ATTR = "data-openidea-orig-max-width";
+const ORIG_BBOX_ATTR = "data-openidea-orig-bbox";
+const APPLIED_SIZE_ATTR = "data-openidea-size";
+const ORIG_RECT_ATTR = "data-openidea-orig-rect";
+const ORIG_POINTS_ATTR = "data-openidea-orig-points";
+const ORIG_CIRCLE_ATTR = "data-openidea-orig-circle";
+const ORIG_SHAPE_TRANSFORM_ATTR = "data-openidea-orig-shape-transform";
+const ORIG_VECTOR_EFFECT_ATTR = "data-openidea-orig-vector-effect";
+const ORIG_LABEL_TRANSFORM_ATTR = "data-openidea-orig-label-transform";
+const ORIG_FO_ATTR = "data-openidea-orig-fo";
+const ORIG_DIV_STYLE_ATTR = "data-openidea-orig-div-style";
+
+export type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+export const MIN_NODE_WIDTH = 44;
+export const MIN_NODE_HEIGHT = 28;
+
+export interface SizeMatchGuide {
+  axis: "w" | "h";
+  value: number;
+  targetBox: SvgRect;
+  matchBox: SvgRect;
+}
+
+export interface ResizeNodeResult {
+  box: SvgRect;
+  size: [number, number];
+  center: [number, number];
+  guides: SnapGuide[];
+  sizeMatches: SizeMatchGuide[];
+}
 
 export function parseTransformTranslate(transform: string | null): [number, number] {
   if (!transform) return [0, 0];
@@ -137,7 +167,24 @@ export function extractSvgNodeId(el: Element, knownIds?: ReadonlySet<string>): s
   return dataId || null;
 }
 
+function parseNumberTuple(raw: string | null, expectedLen: number): number[] | null {
+  if (!raw) return null;
+  const nums = raw.split(",").map(Number);
+  if (nums.length !== expectedLen || !nums.every(Number.isFinite)) return null;
+  return nums;
+}
+
 function measureLocalBBox(el: SVGGElement): { x: number; y: number; width: number; height: number } {
+  // When an explicit custom size is applied, report the exact resized shape bounds around its original local center
+  // so selection chrome, ports, and edge anchors stay locked to the border across browsers and jsdom.
+  const applied = parseNumberTuple(el.getAttribute(APPLIED_SIZE_ATTR), 2);
+  const origBox = parseNumberTuple(el.getAttribute(ORIG_BBOX_ATTR), 4);
+  if (applied && origBox && applied[0]! > 0 && applied[1]! > 0) {
+    const cx = origBox[0]! + origBox[2]! / 2;
+    const cy = origBox[1]! + origBox[3]! / 2;
+    return { x: cx - applied[0]! / 2, y: cy - applied[1]! / 2, width: applied[0]!, height: applied[1]! };
+  }
+
   try {
     if (typeof el.getBBox === "function") {
       const b = el.getBBox();
@@ -757,9 +804,237 @@ export function syncMermaidNodeTextAlignment(svg: SVGSVGElement): void {
   }
 }
 
+const STROKED_PRIMITIVE_SELECTOR = "path, rect, polygon, circle, ellipse, line, polyline";
+
+function setNonScalingStroke(root: SVGElement, enable: boolean): void {
+  const targets: SVGElement[] = [root, ...root.querySelectorAll<SVGElement>(STROKED_PRIMITIVE_SELECTOR)];
+  for (const el of targets) {
+    if (enable) {
+      if (!el.hasAttribute(ORIG_VECTOR_EFFECT_ATTR)) {
+        el.setAttribute(ORIG_VECTOR_EFFECT_ATTR, el.getAttribute("vector-effect") ?? "");
+      }
+      el.setAttribute("vector-effect", "non-scaling-stroke");
+    } else if (el.hasAttribute(ORIG_VECTOR_EFFECT_ATTR)) {
+      const orig = el.getAttribute(ORIG_VECTOR_EFFECT_ATTR) ?? "";
+      if (orig) el.setAttribute("vector-effect", orig);
+      else el.removeAttribute("vector-effect");
+    }
+  }
+}
+
+function restoreShapeGeometry(shapeChildren: readonly SVGElement[]): void {
+  for (const child of shapeChildren) {
+    const origRect = parseNumberTuple(child.getAttribute(ORIG_RECT_ATTR), 4);
+    if (origRect) {
+      child.setAttribute("x", String(origRect[0]));
+      child.setAttribute("y", String(origRect[1]));
+      child.setAttribute("width", String(origRect[2]));
+      child.setAttribute("height", String(origRect[3]));
+    }
+    if (child.hasAttribute(ORIG_POINTS_ATTR)) {
+      child.setAttribute("points", child.getAttribute(ORIG_POINTS_ATTR) ?? "");
+    }
+    const origCircle = parseNumberTuple(child.getAttribute(ORIG_CIRCLE_ATTR), 3);
+    if (origCircle) {
+      child.setAttribute("cx", String(origCircle[0]));
+      child.setAttribute("cy", String(origCircle[1]));
+      child.setAttribute("r", String(origCircle[2]));
+    }
+    if (child.hasAttribute(ORIG_SHAPE_TRANSFORM_ATTR)) {
+      const origTr = child.getAttribute(ORIG_SHAPE_TRANSFORM_ATTR) ?? "";
+      if (origTr) child.setAttribute("transform", origTr);
+      else child.removeAttribute("transform");
+    }
+    setNonScalingStroke(child, false);
+  }
+}
+
+function restoreLabelGeometry(g: SVGGElement): void {
+  const labelG = g.querySelector<SVGGElement>(":scope > g.label");
+  if (!labelG) return;
+  if (labelG.hasAttribute(ORIG_LABEL_TRANSFORM_ATTR)) {
+    const origTr = labelG.getAttribute(ORIG_LABEL_TRANSFORM_ATTR) ?? "";
+    if (origTr) labelG.setAttribute("transform", origTr);
+    else labelG.removeAttribute("transform");
+  }
+  const fo = labelG.querySelector<SVGForeignObjectElement>("foreignObject");
+  const origFo = fo ? parseNumberTuple(fo.getAttribute(ORIG_FO_ATTR), 2) : null;
+  if (fo && origFo) {
+    fo.setAttribute("width", String(origFo[0]));
+    fo.setAttribute("height", String(origFo[1]));
+  }
+  const div = fo?.querySelector<HTMLElement>("div");
+  if (div && div.hasAttribute(ORIG_DIV_STYLE_ATTR)) {
+    const origStyle = div.getAttribute(ORIG_DIV_STYLE_ATTR) ?? "";
+    if (origStyle) div.setAttribute("style", origStyle);
+    else div.removeAttribute("style");
+  }
+}
+
+/**
+ * Resizes a Mermaid flowchart node's shape geometry to `[targetW, targetH]` around its original local center
+ * while keeping its text label at 1:1 scale (re-wrapped and centered) and its stroke crisp.
+ * Idempotent and fully reversible when `targetSize` is undefined.
+ */
+function applyNodeSizeToElement(g: SVGGElement, targetSize: readonly [number, number] | undefined): boolean {
+  const shapeChildren = ([...g.children] as SVGElement[]).filter((c) => !c.classList.contains("label"));
+  if (!targetSize) {
+    if (!g.hasAttribute(APPLIED_SIZE_ATTR)) return false;
+    restoreShapeGeometry(shapeChildren);
+    restoreLabelGeometry(g);
+    g.removeAttribute(APPLIED_SIZE_ATTR);
+    return false;
+  }
+
+  // Snapshot the unresized local bbox once before mutating shape attributes.
+  if (!g.hasAttribute(ORIG_BBOX_ATTR)) {
+    g.removeAttribute(APPLIED_SIZE_ATTR);
+    const natural = measureLocalBBox(g);
+    g.setAttribute(ORIG_BBOX_ATTR, `${natural.x},${natural.y},${natural.width},${natural.height}`);
+  }
+  const origBox = parseNumberTuple(g.getAttribute(ORIG_BBOX_ATTR), 4);
+  if (!origBox || origBox[2]! <= 0 || origBox[3]! <= 0) return false;
+  const [ox, oy, ow, oh] = origBox as [number, number, number, number];
+  const ocx = ox + ow / 2;
+  const ocy = oy + oh / 2;
+  const targetW = Math.max(24, targetSize[0]);
+  const targetH = Math.max(16, targetSize[1]);
+  const sx = targetW / ow;
+  const sy = targetH / oh;
+
+  // Snapshot original attributes on first touch, then reset before applying so switching between
+  // proportional circle resize and elliptical transform resize never leaves stale attributes behind.
+  for (const child of shapeChildren) {
+    const tag = child.localName.toLowerCase();
+    if (tag === "rect" && !child.hasAttribute(ORIG_RECT_ATTR)) {
+      child.setAttribute(
+        ORIG_RECT_ATTR,
+        `${Number.parseFloat(child.getAttribute("x") ?? "0") || 0},${Number.parseFloat(child.getAttribute("y") ?? "0") || 0},${Number.parseFloat(child.getAttribute("width") ?? String(ow)) || ow},${Number.parseFloat(child.getAttribute("height") ?? String(oh)) || oh}`,
+      );
+    } else if (tag === "polygon" && !child.hasAttribute(ORIG_POINTS_ATTR)) {
+      child.setAttribute("points", child.getAttribute("points") ?? "");
+      child.setAttribute(ORIG_POINTS_ATTR, child.getAttribute("points") ?? "");
+    } else if (tag === "circle" && !child.hasAttribute(ORIG_CIRCLE_ATTR)) {
+      child.setAttribute(
+        ORIG_CIRCLE_ATTR,
+        `${Number.parseFloat(child.getAttribute("cx") ?? "0") || 0},${Number.parseFloat(child.getAttribute("cy") ?? "0") || 0},${Number.parseFloat(child.getAttribute("r") ?? String(ow / 2)) || ow / 2}`,
+      );
+    }
+    if (!child.hasAttribute(ORIG_SHAPE_TRANSFORM_ATTR)) {
+      child.setAttribute(ORIG_SHAPE_TRANSFORM_ATTR, child.getAttribute("transform") ?? "");
+    }
+  }
+  restoreShapeGeometry(shapeChildren);
+
+  const single = shapeChildren.length === 1 ? shapeChildren[0]! : null;
+  const singleTag = single?.localName.toLowerCase();
+
+  if (single && singleTag === "rect") {
+    // Native rect resize preserves crisp `rx`/`ry` corner radii and exact stroke width.
+    const [childTx, childTy] = parseTransformTranslate(single.getAttribute(ORIG_SHAPE_TRANSFORM_ATTR));
+    single.setAttribute("x", String(Number((ocx - childTx - targetW / 2).toFixed(2))));
+    single.setAttribute("y", String(Number((ocy - childTy - targetH / 2).toFixed(2))));
+    single.setAttribute("width", String(Number(targetW.toFixed(2))));
+    single.setAttribute("height", String(Number(targetH.toFixed(2))));
+  } else if (single && singleTag === "polygon") {
+    // Rescale polygon vertices around `(ocx, ocy)` so strokes remain uniform without non-scaling distortion.
+    const [childTx, childTy] = parseTransformTranslate(single.getAttribute(ORIG_SHAPE_TRANSFORM_ATTR));
+    const localCx = ocx - childTx;
+    const localCy = ocy - childTy;
+    const origCoords = (single.getAttribute(ORIG_POINTS_ATTR) ?? "")
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number)
+      .filter(Number.isFinite);
+    const pairs: string[] = [];
+    for (let i = 0; i + 1 < origCoords.length; i += 2) {
+      const nx = localCx + (origCoords[i]! - localCx) * sx;
+      const ny = localCy + (origCoords[i + 1]! - localCy) * sy;
+      pairs.push(`${Number(nx.toFixed(2))},${Number(ny.toFixed(2))}`);
+    }
+    if (pairs.length >= 3) single.setAttribute("points", pairs.join(" "));
+  } else if (
+    shapeChildren.length > 0 &&
+    shapeChildren.every((c) => c.localName.toLowerCase() === "circle") &&
+    Math.abs(targetW - targetH) <= 1
+  ) {
+    // Proportional circle / double-circle resize keeps concentric ring gap crisp.
+    const outerOrigR = Math.max(
+      1,
+      ...shapeChildren.map((c) => parseNumberTuple(c.getAttribute(ORIG_CIRCLE_ATTR), 3)?.[2] ?? 1),
+    );
+    const nextOuterR = targetW / 2;
+    for (const c of shapeChildren) {
+      const origC = parseNumberTuple(c.getAttribute(ORIG_CIRCLE_ATTR), 3);
+      if (!origC) continue;
+      const gap = Math.max(0, outerOrigR - origC[2]!);
+      c.setAttribute("r", String(Number(Math.max(4, nextOuterR - gap).toFixed(2))));
+    }
+  } else {
+    // All other Mermaid v12 shapes (stadium, cylinder, cloud, card, document, subroutine, ellipse, 53 v12 shapes):
+    // scale geometry around `(ocx, ocy)` with `non-scaling-stroke` so borders stay crisp and text stays unscaled.
+    const scalePrefix = `translate(${Number(ocx.toFixed(2))}, ${Number(ocy.toFixed(2))}) scale(${Number(sx.toFixed(4))}, ${Number(sy.toFixed(4))}) translate(${Number((-ocx).toFixed(2))}, ${Number((-ocy).toFixed(2))})`;
+    for (const child of shapeChildren) {
+      const origTr = child.getAttribute(ORIG_SHAPE_TRANSFORM_ATTR) ?? "";
+      child.setAttribute("transform", origTr ? `${scalePrefix} ${origTr}` : scalePrefix);
+      setNonScalingStroke(child, true);
+    }
+  }
+
+  // Keep label text at 1:1 scale, re-wrapped to fit the resized width and centered in `(ocx, ocy)`.
+  const labelG = g.querySelector<SVGGElement>(":scope > g.label");
+  if (labelG) {
+    if (!labelG.hasAttribute(ORIG_LABEL_TRANSFORM_ATTR)) {
+      labelG.setAttribute(ORIG_LABEL_TRANSFORM_ATTR, labelG.getAttribute("transform") ?? "");
+    }
+    const fo = labelG.querySelector<SVGForeignObjectElement>("foreignObject");
+    if (fo) {
+      if (!fo.hasAttribute(ORIG_FO_ATTR)) {
+        const fw = Number.parseFloat(fo.getAttribute("width") ?? "0") || Math.max(24, ow - 20);
+        const fh = Number.parseFloat(fo.getAttribute("height") ?? "0") || 24;
+        fo.setAttribute(ORIG_FO_ATTR, `${fw},${fh}`);
+      }
+      const origFo = parseNumberTuple(fo.getAttribute(ORIG_FO_ATTR), 2);
+      const origFoH = origFo?.[1] ?? 24;
+      const padX = Math.min(20, Math.max(8, targetW * 0.12));
+      const availW = Math.max(24, Math.round(targetW - padX * 2));
+      fo.setAttribute("width", String(availW));
+
+      const div = fo.querySelector<HTMLElement>("div");
+      let nextH = origFoH;
+      if (div) {
+        if (!div.hasAttribute(ORIG_DIV_STYLE_ATTR)) {
+          div.setAttribute(ORIG_DIV_STYLE_ATTR, div.getAttribute("style") ?? "");
+        }
+        const labelStyle = labelG.getAttribute("style") ?? "";
+        const alignMatch = labelStyle.match(/text-align\s*:\s*(left|center|right)/i);
+        const align = alignMatch ? alignMatch[1]!.toLowerCase() : "center";
+        div.style.display = "block";
+        div.style.width = "100%";
+        div.style.maxWidth = `${availW}px`;
+        div.style.whiteSpace = "normal";
+        div.style.overflowWrap = "break-word";
+        div.style.textAlign = align;
+        // Measure wrapped height when connected in a real browser; fall back to original height in jsdom.
+        if (div.isConnected && div.scrollHeight > 0) {
+          nextH = Math.max(18, Math.ceil(div.scrollHeight));
+        }
+      }
+      fo.setAttribute("height", String(nextH));
+      labelG.setAttribute(
+        "transform",
+        `translate(${Number((ocx - availW / 2).toFixed(1))}, ${Number((ocy - nextH / 2).toFixed(1))})`,
+      );
+    }
+  }
+
+  g.setAttribute(APPLIED_SIZE_ATTR, `${Math.round(targetW)},${Math.round(targetH)}`);
+  return true;
+}
+
 /**
  * Applies `%% openidea-layout:` offsets (relative node offsets, pinned absolute node positions,
- * and custom edge routes/bends/ports) to a rendered Mermaid flowchart SVG in place.
+ * custom node sizes, and custom edge routes/bends/ports) to a rendered Mermaid flowchart SVG in place.
  * Idempotent across repeated calls.
  */
 export function applyMermaidLayoutToSvg(
@@ -771,8 +1046,12 @@ export function applyMermaidLayoutToSvg(
   syncMermaidNodeTextAlignment(svg);
   const layout = layoutOverride ?? parseMermaidLayout(source);
   const hasPos = Boolean(layout.pos && Object.keys(layout.pos).length > 0);
+  const hasSize = Boolean(layout.size && Object.keys(layout.size).length > 0);
   const hasOverrides =
-    Object.keys(layout.nodes).length > 0 || hasPos || (layout.edges ? Object.keys(layout.edges).length > 0 : false);
+    Object.keys(layout.nodes).length > 0 ||
+    hasPos ||
+    hasSize ||
+    (layout.edges ? Object.keys(layout.edges).length > 0 : false);
   const model: FlowchartModel | null = parseFlowchart(source);
   if (!model) return false;
 
@@ -780,12 +1059,16 @@ export function applyMermaidLayoutToSvg(
   const nodeGroups = [...svg.querySelectorAll<SVGGElement>("g.node")];
   const nodeById = new Map<string, SVGGElement>();
   const nodeShift = new Map<string, { dx: number; dy: number }>();
+  const nodeResized = new Set<string>();
 
   for (const g of nodeGroups) {
     const id = extractSvgNodeId(g, knownNodeIds);
     if (!id) continue;
     nodeById.set(id, g);
     g.setAttribute("data-openidea-node-id", id);
+    if (applyNodeSizeToElement(g, layout.size?.[id])) {
+      nodeResized.add(id);
+    }
     if (!g.hasAttribute(ORIG_TRANSFORM_ATTR)) {
       g.setAttribute(ORIG_TRANSFORM_ATTR, g.getAttribute("transform") ?? "");
     }
@@ -910,6 +1193,7 @@ export function applyMermaidLayoutToSvg(
     const fromShifted = Math.abs(fromShift.dx) > 0.5 || Math.abs(fromShift.dy) > 0.5;
     const toShifted = Math.abs(toShift.dx) > 0.5 || Math.abs(toShift.dy) > 0.5;
     const relativeMoved = Math.abs(fromShift.dx - toShift.dx) > 0.5 || Math.abs(fromShift.dy - toShift.dy) > 0.5;
+    const endpointResized = nodeResized.has(edge.from) || nodeResized.has(edge.to);
     const customEdgeLayout = normalizeEdgeLayout(layout.edges?.[String(i)]);
 
     const labelEl = edgeLabels[i];
@@ -918,7 +1202,7 @@ export function applyMermaidLayoutToSvg(
     }
     const origLabelTransform = labelEl?.getAttribute(ORIG_TRANSFORM_ATTR) ?? "";
 
-    if ((customEdgeLayout || relativeMoved) && fromEl && toEl) {
+    if ((customEdgeLayout || relativeMoved || endpointResized) && fromEl && toEl) {
       // Relative positions changed or custom route/ports set -> rebuild clean path between actual node boxes,
       // pulling the path back by marker overhang + node border thickness so arrowheads never bury under nodes.
       const fromBox = getElementSvgBox(fromEl, svg);
@@ -1232,6 +1516,296 @@ export function computeSnapGuides(
   if (bestGuideX) guides.push(bestGuideX);
   if (bestGuideY) guides.push(bestGuideY);
   return { dx: deltaX + bestDx, dy: deltaY + bestDy, guides };
+}
+
+/**
+ * Computes Lucidchart-style node resize geometry for any of the 8 border handles (`nw/n/ne/e/se/s/sw/w`).
+ * Supports opposite-edge anchoring (default), `Alt/Option` center-symmetric resize, `Shift` aspect-ratio lock,
+ * neighbor edge-alignment snapping, and equal-width / equal-height match guides.
+ */
+export function computeNodeResize(
+  nodeId: string,
+  handle: ResizeHandle,
+  startBox: SvgRect,
+  dx: number,
+  dy: number,
+  geometry: SvgDiagramGeometry,
+  options?: {
+    lockAspect?: boolean;
+    fromCenter?: boolean;
+    snap?: boolean;
+    snapThreshold?: number;
+  },
+): ResizeNodeResult {
+  const lockAspect = Boolean(options?.lockAspect);
+  const fromCenter = Boolean(options?.fromCenter);
+  const snap = options?.snap !== false;
+  const threshold = options?.snapThreshold ?? 6;
+
+  const moveW = handle === "nw" || handle === "w" || handle === "sw";
+  const moveE = handle === "ne" || handle === "e" || handle === "se";
+  const moveN = handle === "nw" || handle === "n" || handle === "ne";
+  const moveS = handle === "sw" || handle === "s" || handle === "se";
+
+  const x1 = startBox.x;
+  const y1 = startBox.y;
+  const x2 = startBox.x + startBox.width;
+  const y2 = startBox.y + startBox.height;
+
+  let nx1 = x1;
+  let nx2 = x2;
+  let ny1 = y1;
+  let ny2 = y2;
+
+  if (fromCenter) {
+    const rawW = moveW ? startBox.width - 2 * dx : moveE ? startBox.width + 2 * dx : startBox.width;
+    const rawH = moveN ? startBox.height - 2 * dy : moveS ? startBox.height + 2 * dy : startBox.height;
+    const clampedW = Math.max(MIN_NODE_WIDTH, rawW);
+    const clampedH = Math.max(MIN_NODE_HEIGHT, rawH);
+    nx1 = startBox.cx - clampedW / 2;
+    nx2 = startBox.cx + clampedW / 2;
+    ny1 = startBox.cy - clampedH / 2;
+    ny2 = startBox.cy + clampedH / 2;
+  } else {
+    if (moveW) nx1 = Math.min(x2 - MIN_NODE_WIDTH, x1 + dx);
+    if (moveE) nx2 = Math.max(x1 + MIN_NODE_WIDTH, x2 + dx);
+    if (moveN) ny1 = Math.min(y2 - MIN_NODE_HEIGHT, y1 + dy);
+    if (moveS) ny2 = Math.max(y1 + MIN_NODE_HEIGHT, y2 + dy);
+  }
+
+  if (lockAspect && startBox.width > 0 && startBox.height > 0) {
+    const aspect = startBox.width / startBox.height;
+    const curW = nx2 - nx1;
+    const curH = ny2 - ny1;
+    if ((moveW || moveE) && (moveN || moveS)) {
+      const scaleW = curW / startBox.width;
+      const scaleH = curH / startBox.height;
+      const minScale = Math.max(MIN_NODE_WIDTH / startBox.width, MIN_NODE_HEIGHT / startBox.height);
+      const scale = Math.max(minScale, Math.abs(scaleW - 1) >= Math.abs(scaleH - 1) ? scaleW : scaleH);
+      const lockedW = startBox.width * scale;
+      const lockedH = startBox.height * scale;
+      if (fromCenter) {
+        nx1 = startBox.cx - lockedW / 2;
+        nx2 = startBox.cx + lockedW / 2;
+        ny1 = startBox.cy - lockedH / 2;
+        ny2 = startBox.cy + lockedH / 2;
+      } else {
+        if (moveW) {
+          nx1 = x2 - lockedW;
+          nx2 = x2;
+        } else {
+          nx1 = x1;
+          nx2 = x1 + lockedW;
+        }
+        if (moveN) {
+          ny1 = y2 - lockedH;
+          ny2 = y2;
+        } else {
+          ny1 = y1;
+          ny2 = y1 + lockedH;
+        }
+      }
+    } else if (moveW || moveE) {
+      const lockedH = Math.max(MIN_NODE_HEIGHT, curW / aspect);
+      const lockedW = Math.max(MIN_NODE_WIDTH, lockedH * aspect);
+      if (fromCenter) {
+        nx1 = startBox.cx - lockedW / 2;
+        nx2 = startBox.cx + lockedW / 2;
+      } else if (moveW) {
+        nx1 = x2 - lockedW;
+        nx2 = x2;
+      } else {
+        nx1 = x1;
+        nx2 = x1 + lockedW;
+      }
+      ny1 = startBox.cy - lockedH / 2;
+      ny2 = startBox.cy + lockedH / 2;
+    } else if (moveN || moveS) {
+      const lockedW = Math.max(MIN_NODE_WIDTH, curH * aspect);
+      const lockedH = Math.max(MIN_NODE_HEIGHT, lockedW / aspect);
+      if (fromCenter) {
+        ny1 = startBox.cy - lockedH / 2;
+        ny2 = startBox.cy + lockedH / 2;
+      } else if (moveN) {
+        ny1 = y2 - lockedH;
+        ny2 = y2;
+      } else {
+        ny1 = y1;
+        ny2 = y1 + lockedH;
+      }
+      nx1 = startBox.cx - lockedW / 2;
+      nx2 = startBox.cx + lockedW / 2;
+    }
+  }
+
+  const guides: SnapGuide[] = [];
+  const sizeMatches: SizeMatchGuide[] = [];
+  const others = geometry.nodes.filter((n) => n.id !== nodeId);
+
+  if (snap && !lockAspect && others.length > 0) {
+    let snappedX = false;
+    if ((moveW || moveE) && !fromCenter) {
+      const edgeX = moveW ? nx1 : nx2;
+      let bestDist = threshold + 1;
+      let bestSnap = edgeX;
+      let bestGuide: SnapGuide | null = null;
+      for (const other of others) {
+        for (const ox of [other.box.x, other.box.x + other.box.width, other.box.cx]) {
+          const dist = Math.abs(ox - edgeX);
+          if (dist <= threshold && dist < bestDist) {
+            const candW = moveW ? nx2 - ox : ox - nx1;
+            if (candW < MIN_NODE_WIDTH) continue;
+            bestDist = dist;
+            bestSnap = ox;
+            bestGuide = {
+              axis: "x",
+              pos: ox,
+              from: Math.min(ny1, other.box.y) - 14,
+              to: Math.max(ny2, other.box.y + other.box.height) + 14,
+            };
+          }
+        }
+      }
+      if (bestGuide) {
+        if (moveW) nx1 = bestSnap;
+        else nx2 = bestSnap;
+        guides.push(bestGuide);
+        snappedX = true;
+      }
+    }
+
+    if (!snappedX && (moveW || moveE)) {
+      const candW = nx2 - nx1;
+      const sizeThresh = Math.min(5, threshold);
+      let bestDist = sizeThresh + 1;
+      let bestMatch: SvgRect | null = null;
+      for (const other of others) {
+        if (other.box.width < MIN_NODE_WIDTH) continue;
+        const dist = Math.abs(other.box.width - candW);
+        if (dist <= sizeThresh && dist < bestDist) {
+          bestDist = dist;
+          bestMatch = other.box;
+        }
+      }
+      if (bestMatch) {
+        const w = bestMatch.width;
+        if (fromCenter) {
+          nx1 = startBox.cx - w / 2;
+          nx2 = startBox.cx + w / 2;
+        } else if (moveW) {
+          nx1 = nx2 - w;
+        } else {
+          nx2 = nx1 + w;
+        }
+        sizeMatches.push({
+          axis: "w",
+          value: Math.round(w),
+          targetBox: {
+            x: nx1,
+            y: ny1,
+            width: nx2 - nx1,
+            height: ny2 - ny1,
+            cx: (nx1 + nx2) / 2,
+            cy: (ny1 + ny2) / 2,
+          },
+          matchBox: bestMatch,
+        });
+      }
+    }
+
+    let snappedY = false;
+    if ((moveN || moveS) && !fromCenter) {
+      const edgeY = moveN ? ny1 : ny2;
+      let bestDist = threshold + 1;
+      let bestSnap = edgeY;
+      let bestGuide: SnapGuide | null = null;
+      for (const other of others) {
+        for (const oy of [other.box.y, other.box.y + other.box.height, other.box.cy]) {
+          const dist = Math.abs(oy - edgeY);
+          if (dist <= threshold && dist < bestDist) {
+            const candH = moveN ? ny2 - oy : oy - ny1;
+            if (candH < MIN_NODE_HEIGHT) continue;
+            bestDist = dist;
+            bestSnap = oy;
+            bestGuide = {
+              axis: "y",
+              pos: oy,
+              from: Math.min(nx1, other.box.x) - 14,
+              to: Math.max(nx2, other.box.x + other.box.width) + 14,
+            };
+          }
+        }
+      }
+      if (bestGuide) {
+        if (moveN) ny1 = bestSnap;
+        else ny2 = bestSnap;
+        guides.push(bestGuide);
+        snappedY = true;
+      }
+    }
+
+    if (!snappedY && (moveN || moveS)) {
+      const candH = ny2 - ny1;
+      const sizeThresh = Math.min(5, threshold);
+      let bestDist = sizeThresh + 1;
+      let bestMatch: SvgRect | null = null;
+      for (const other of others) {
+        if (other.box.height < MIN_NODE_HEIGHT) continue;
+        const dist = Math.abs(other.box.height - candH);
+        if (dist <= sizeThresh && dist < bestDist) {
+          bestDist = dist;
+          bestMatch = other.box;
+        }
+      }
+      if (bestMatch) {
+        const h = bestMatch.height;
+        if (fromCenter) {
+          ny1 = startBox.cy - h / 2;
+          ny2 = startBox.cy + h / 2;
+        } else if (moveN) {
+          ny1 = ny2 - h;
+        } else {
+          ny2 = ny1 + h;
+        }
+        sizeMatches.push({
+          axis: "h",
+          value: Math.round(h),
+          targetBox: {
+            x: nx1,
+            y: ny1,
+            width: nx2 - nx1,
+            height: ny2 - ny1,
+            cx: (nx1 + nx2) / 2,
+            cy: (ny1 + ny2) / 2,
+          },
+          matchBox: bestMatch,
+        });
+      }
+    }
+  }
+
+  const finalW = Math.max(MIN_NODE_WIDTH, Math.round(nx2 - nx1));
+  const finalH = Math.max(MIN_NODE_HEIGHT, Math.round(ny2 - ny1));
+  const fx1 = fromCenter || (!moveW && !moveE) ? startBox.cx - finalW / 2 : moveW && !moveE ? x2 - finalW : nx1;
+  const fy1 = fromCenter || (!moveN && !moveS) ? startBox.cy - finalH / 2 : moveN && !moveS ? y2 - finalH : ny1;
+  const box: SvgRect = {
+    x: fx1,
+    y: fy1,
+    width: finalW,
+    height: finalH,
+    cx: fx1 + finalW / 2,
+    cy: fy1 + finalH / 2,
+  };
+  // Update targetBox in sizeMatches to final rounded box.
+  for (const m of sizeMatches) m.targetBox = box;
+
+  return {
+    box,
+    size: [finalW, finalH],
+    center: [Math.round(box.cx), Math.round(box.cy)],
+    guides,
+    sizeMatches,
+  };
 }
 
 // ---------------------------------------------------------------------------

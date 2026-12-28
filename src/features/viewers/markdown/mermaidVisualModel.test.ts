@@ -631,4 +631,29 @@ describe("connector rewiring, reversing, and rich edge layout metadata", () => {
     expect(dashedCross).toContain("A -.-x B");
     expect(parseFlowchart(dashedCross)?.edges[0]).toMatchObject({ lineStyle: "dashed", arrowhead: "cross" });
   });
+
+  it("round-trips custom node size in openidea-layout and preserves it across direction, duplicate, and node delete", () => {
+    const base = "flowchart LR\n  A[API] --> B[DB]\n  B --> C[Cache]";
+    const sized = writeMermaidLayout(base, {
+      nodes: {},
+      pos: { A: [80, 60], B: [240, 60], C: [400, 60] },
+      size: { A: [180, 72], C: [140, 56] },
+    });
+    expect(hasMermaidLayout(sized)).toBe(true);
+    expect(parseMermaidLayout(sized).size).toEqual({ A: [180, 72], C: [140, 56] });
+
+    // Direction change drops pos but keeps custom node sizes
+    const reoriented = setFlowchartDirection(sized, "TD");
+    expect(parseMermaidLayout(reoriented).pos).toBeUndefined();
+    expect(parseMermaidLayout(reoriented).size).toEqual({ A: [180, 72], C: [140, 56] });
+
+    // Duplicating A copies its custom size onto the duplicated node
+    const { source: duped, newIds } = duplicateFlowchartNodes(sized, ["A"]);
+    expect(newIds).toHaveLength(1);
+    expect(parseMermaidLayout(duped).size?.[newIds[0]!]).toEqual([180, 72]);
+
+    // Deleting C prunes C from size while retaining A
+    const afterDel = deleteFlowchartNodes(sized, ["C"]);
+    expect(parseMermaidLayout(afterDel).size).toEqual({ A: [180, 72] });
+  });
 });

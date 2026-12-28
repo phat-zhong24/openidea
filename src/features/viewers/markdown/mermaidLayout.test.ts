@@ -5,6 +5,7 @@ import {
   buildRoutedEdgePath,
   computeAlignedPositions,
   computeDistributedPositions,
+  computeNodeResize,
   computeQuickAddPreview,
   computeSnapGuides,
   extractSvgGeometry,
@@ -473,5 +474,101 @@ describe("mermaid.ts integration with %% openidea-layout:", () => {
     // On drop (without preserveViewBox), viewBox expands cleanly to fit the dropped node.
     applyMermaidLayoutToSvg(svg, source, { nodes: { B: [300, 220] } });
     expect(svg.getAttribute("viewBox")).not.toBe(initialViewBox);
+  });
+
+  it("resizes rect, polygon, and path shapes without scaling text, re-routes connected edges, and reverses cleanly on reset", () => {
+    const svg = parseSvgEl(
+      [
+        `<svg viewBox="0 0 500 200" width="500" height="200">`,
+        `  <g class="edgePaths">`,
+        `    <path class="flowchart-link" d="M 120 80 L 220 80" />`,
+        `  </g>`,
+        `  <g class="nodes">`,
+        `    <g class="node" id="flowchart-A-0" transform="translate(80, 80)">`,
+        `      <rect x="-40" y="-20" width="80" height="40" rx="5" ry="5" />`,
+        `      <g class="label" transform="translate(-25, -10)"><foreignObject width="50" height="20"><div style="white-space:nowrap">API</div></foreignObject></g>`,
+        `    </g>`,
+        `    <g class="node" id="flowchart-B-1" transform="translate(260, 80)">`,
+        `      <polygon points="0,-30 40,0 0,30 -40,0" />`,
+        `      <g class="label" transform="translate(-20, -10)"><foreignObject width="40" height="20"><div>Check</div></foreignObject></g>`,
+        `    </g>`,
+        `    <g class="node" id="flowchart-C-2" transform="translate(400, 80)">`,
+        `      <path class="outer-path" d="M -40 -20 L 40 -20 L 40 20 L -40 20 Z" />`,
+        `      <g class="label" transform="translate(-20, -10)"><foreignObject width="40" height="20"><div>Custom</div></foreignObject></g>`,
+        `    </g>`,
+        `  </g>`,
+        `</svg>`,
+      ].join(""),
+    );
+    const source = "flowchart LR\n  A[API] --> B{Check}\n  C[Custom]";
+    const edgePath = svg.querySelector<SVGPathElement>("path.flowchart-link")!;
+    const origEdgeD = edgePath.getAttribute("d");
+
+    applyMermaidLayoutToSvg(svg, source, {
+      nodes: {},
+      size: { A: [160, 80], B: [120, 90], C: [140, 60] },
+    });
+
+    // Rect resized natively keeping rx/ry untouched
+    const rectA = svg.querySelector<SVGRectElement>("#flowchart-A-0 rect")!;
+    expect(Number(rectA.getAttribute("width"))).toBe(160);
+    expect(Number(rectA.getAttribute("height"))).toBe(80);
+    expect(rectA.getAttribute("rx")).toBe("5");
+    // Label stayed unscaled (translate only, no scale(...))
+    const labelA = svg.querySelector<SVGGElement>("#flowchart-A-0 > g.label")!;
+    expect(labelA.getAttribute("transform")).not.toContain("scale(");
+
+    // Polygon rescaled vertices around center
+    const polyB = svg.querySelector<SVGPolygonElement>("#flowchart-B-1 polygon")!;
+    expect(polyB.getAttribute("points")).toBe("0,-45 60,0 0,45 -60,0");
+
+    // Path scaled with non-scaling-stroke so border stays crisp
+    const pathC = svg.querySelector<SVGPathElement>("#flowchart-C-2 path.outer-path")!;
+    expect(pathC.getAttribute("transform")).toContain("scale(");
+    expect(pathC.getAttribute("vector-effect")).toBe("non-scaling-stroke");
+
+    // Connected edge re-routed to the resized node borders even though neither node shifted center
+    expect(edgePath.getAttribute("d")).not.toBe(origEdgeD);
+
+    // Resetting size restores original rect, polygon, path, and label cleanly
+    applyMermaidLayoutToSvg(svg, source, { nodes: {} });
+    expect(Number(rectA.getAttribute("width"))).toBe(80);
+    expect(Number(rectA.getAttribute("height"))).toBe(40);
+    expect(polyB.getAttribute("points")).toBe("0,-30 40,0 0,30 -40,0");
+    expect(pathC.getAttribute("vector-effect")).toBeNull();
+  });
+
+  it("computes opposite-edge anchoring, center-symmetric resize, Shift aspect lock, min clamp, and equal-size snap guides", () => {
+    const svg = parseSvgEl(buildFlowchartSvg());
+    const source = "flowchart LR\n  A[API] --> B[DB]";
+    const geom = extractSvgGeometry(svg, source);
+    const boxA = geom.nodes.find((n) => n.id === "A")!.box; // 40..120 x 40..80 (80x40, cx=80, cy=60)
+    const boxB = geom.nodes.find((n) => n.id === "B")!.box; // 220..300 x 40..80 (80x40)
+
+    // 1. Default SE corner drag pins NW
+    const se = computeNodeResize("A", "se", boxA, 40, 20, geom, { snap: false });
+    expect(se.size).toEqual([Math.round(boxA.width + 40), Math.round(boxA.height + 20)]);
+    expect(se.box.x).toBe(boxA.x);
+    expect(se.box.y).toBe(boxA.y);
+    expect(se.center).toEqual([Math.round(boxA.cx + 20), Math.round(boxA.cy + 10)]);
+
+    // 2. Alt/Option center-symmetric resize keeps center fixed
+    const alt = computeNodeResize("A", "e", boxA, 30, 0, geom, { fromCenter: true, snap: false });
+    expect(alt.size).toEqual([Math.round(boxA.width + 60), Math.round(boxA.height)]);
+    expect(alt.center).toEqual([Math.round(boxA.cx), Math.round(boxA.cy)]);
+
+    // 3. Shift corner drag locks aspect ratio
+    const locked = computeNodeResize("A", "se", boxA, boxA.width, 10, geom, { lockAspect: true, snap: false });
+    expect(locked.size).toEqual([Math.round(boxA.width * 2), Math.round(boxA.height * 2)]);
+
+    // 4. Shrinking past floor clamps to MIN_NODE_WIDTH × MIN_NODE_HEIGHT
+    const tiny = computeNodeResize("A", "se", boxA, -500, -500, geom, { snap: false });
+    expect(tiny.size).toEqual([44, 28]);
+
+    // 5. Snapping detects equal width when matching neighbor B's width
+    const wideStart = { x: 40, y: 120, width: 130, height: 40, cx: 105, cy: 140 };
+    const matched = computeNodeResize("A", "e", wideStart, boxB.width - 130 + 2, 0, geom, { snap: true });
+    expect(matched.size[0]).toBe(Math.round(boxB.width));
+    expect(matched.sizeMatches.some((m) => m.axis === "w")).toBe(true);
   });
 });

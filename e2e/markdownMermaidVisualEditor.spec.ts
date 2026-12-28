@@ -901,3 +901,92 @@ test("inserts Mermaid diagrams from Insert Diagram toolbar and keeps newly typed
   });
   expect(failedTemplates).toEqual([]);
 });
+
+test("resizes Mermaid flowchart boxes with Lucidchart 8 handles without stretching text, re-routes edges, persists across Preview Only, and resets on handle double-click", async ({
+  workbench: page,
+}) => {
+  const doc = [
+    "# Resizable Boxes",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A[API Gateway] --> B[Order Service]",
+    "```",
+    "",
+  ].join("\n");
+
+  await openMarkdownDoc(page, doc);
+  await page.getByRole("button", { name: "Live Preview", exact: true }).click();
+
+  const visual = page.locator("[data-mermaid-visual-editor]").first();
+  await expect(visual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+  await visual.hover();
+  await visual.getByRole("button", { name: "Edit", exact: true }).click();
+
+  const overlay = visual.locator("[data-mermaid-overlay]");
+  await expect(overlay).toBeVisible();
+
+  // Select node A -> all 8 Lucidchart resize handles render on the border while N/E/S/W connector dots sit cleanly outside
+  await overlay.locator('[data-hit-node="A"]').click();
+  await expect(overlay.locator('[data-resize-node="A"]')).toHaveCount(8);
+
+  const eHandleBox = (await overlay.locator('[data-resize-node="A"][data-resize-handle="e"]').boundingBox())!;
+  const ePortBox = (await overlay.locator('[data-port-node="A"][data-port-side="e"]').boundingBox())!;
+  expect(ePortBox.x + ePortBox.width / 2).toBeGreaterThan(eHandleBox.x + eHandleBox.width / 2 + 8);
+
+  const beforeRect = await visual.locator("[data-md-mermaid-preview] svg").evaluate((svg) => {
+    const g = svg.querySelector<SVGGElement>('g.node[data-openidea-node-id="A"]')!;
+    const rect = g.querySelector<SVGRectElement>("rect")!;
+    return {
+      width: Number.parseFloat(rect.getAttribute("width") ?? "0"),
+      height: Number.parseFloat(rect.getAttribute("height") ?? "0"),
+    };
+  });
+
+  // Drag SE corner handle to widen and heighten box A
+  const seBox = (await overlay.locator('[data-resize-node="A"][data-resize-handle="se"]').boundingBox())!;
+  await page.mouse.move(seBox.x + seBox.width / 2, seBox.y + seBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(seBox.x + seBox.width / 2 + 80, seBox.y + seBox.height / 2 + 40, { steps: 6 });
+  await expect(overlay.locator("[data-mermaid-resize-preview]")).toBeVisible();
+  await page.mouse.up();
+
+  await expect.poll(() => readMarkdownDoc(page)).toContain('"size":{"A":[');
+
+  // Verify the rendered <rect> grew while the <g class="label"> remained unscaled (no scale(...) distortion)
+  const afterResize = await visual.locator("[data-md-mermaid-preview] svg").evaluate((svg) => {
+    const g = svg.querySelector<SVGGElement>('g.node[data-openidea-node-id="A"]')!;
+    const rect = g.querySelector<SVGRectElement>("rect")!;
+    const label = g.querySelector<SVGGElement>(":scope > g.label")!;
+    return {
+      width: Number.parseFloat(rect.getAttribute("width") ?? "0"),
+      height: Number.parseFloat(rect.getAttribute("height") ?? "0"),
+      labelTransform: label.getAttribute("transform") ?? "",
+    };
+  });
+  expect(afterResize.width).toBeGreaterThan(beforeRect.width + 40);
+  expect(afterResize.height).toBeGreaterThan(beforeRect.height + 20);
+  expect(afterResize.labelTransform).not.toContain("scale(");
+
+  // Switch to Preview Only -> resized dimensions persist identically in read-only preview (inside .mermaid-drawing shadowRoot)
+  await page.getByRole("button", { name: "Preview Only", exact: true }).click();
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const host = document.querySelector(".mermaid-drawing");
+        const svg = host?.shadowRoot?.querySelector("svg");
+        const g = svg?.querySelector<SVGGElement>('g.node[data-openidea-node-id="A"]');
+        return Number.parseFloat(g?.querySelector<SVGRectElement>("rect")?.getAttribute("width") ?? "0");
+      }),
+    )
+    .toBeCloseTo(afterResize.width, 0);
+
+  // Back to Live Preview -> double-clicking a resize handle resets box A back to auto-fit size
+  await page.getByRole("button", { name: "Live Preview", exact: true }).click();
+  await expect(visual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+  await visual.hover();
+  await visual.getByRole("button", { name: "Edit", exact: true }).click();
+  await overlay.locator('[data-hit-node="A"]').click();
+  await overlay.locator('[data-resize-node="A"][data-resize-handle="se"]').dblclick();
+  await expect.poll(() => readMarkdownDoc(page)).not.toContain('"size"');
+});

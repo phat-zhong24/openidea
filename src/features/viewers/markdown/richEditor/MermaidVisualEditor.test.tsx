@@ -972,4 +972,65 @@ describe("MermaidVisualEditor in Live Preview", () => {
     expect(seqVisual).toHaveAttribute("data-edit-mode", "inline");
     expect(rendered.container.querySelector("[data-mermaid-starter-bar]")).toBeNull();
   });
+
+  it("supports Lucidchart 8-handle node resizing, live W × H preview, double-click handle reset, and Reset size menu", async () => {
+    const doc = ["```mermaid", "flowchart LR", "  A[API] --> B[Service]", "```", ""].join("\n");
+    const { view, rendered } = mountDoc(doc);
+
+    await waitFor(() => expect(rendered.container.querySelector("[data-md-mermaid-preview] svg")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+    const overlay = await waitFor(() => {
+      const el = rendered.container.querySelector<SVGSVGElement>("[data-mermaid-overlay]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    mockSvgBounds(overlay);
+
+    // Select node A -> shows all 8 Lucidchart resize handles on border and outward connector dots
+    const hitA = overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!;
+    fireEvent.pointerDown(hitA, { button: 0, clientX: 80, clientY: 80 });
+    fireEvent.pointerUp(hitA, { button: 0, clientX: 80, clientY: 80 });
+
+    const handles = await waitFor(() => {
+      const list = overlay.querySelectorAll<SVGRectElement>('[data-resize-node="A"]');
+      expect(list.length).toBe(8);
+      return list;
+    });
+    expect(handles.length).toBe(8);
+
+    // Drag SE corner handle (+60, +30) -> shows live W × H pill and persists size in openidea-layout
+    const se = overlay.querySelector<SVGRectElement>('[data-resize-node="A"][data-resize-handle="se"]')!;
+    fireEvent.pointerDown(se, { button: 0, clientX: 120, clientY: 100 });
+    fireEvent.pointerMove(overlay, { clientX: 180, clientY: 130 });
+    expect(overlay.querySelector("[data-mermaid-resize-preview]")).toHaveTextContent("140 × 70");
+    fireEvent.pointerUp(overlay, { clientX: 180, clientY: 130 });
+
+    await waitFor(() => {
+      const text = view.state.doc.toString();
+      expect(text).toContain('"size":{"A":[140,70]}');
+    });
+
+    // Right-click resized node A -> context menu offers Reset size
+    const resizedHitA = overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!;
+    fireEvent.contextMenu(resizedHitA, { clientX: 110, clientY: 95 });
+    const menu = await waitFor(() => screen.getByRole("menu"));
+    expect(within(menu).getByRole("menuitem", { name: "Reset size" })).toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Reset size" }));
+
+    await waitFor(() => expect(view.state.doc.toString()).not.toContain('"size"'));
+
+    // Resize again, then double-click a corner handle -> resets size back to natural auto-fit
+    const se2 = await waitFor(() =>
+      overlay.querySelector<SVGRectElement>('[data-resize-node="A"][data-resize-handle="se"]')!,
+    );
+    fireEvent.pointerDown(se2, { button: 0, clientX: 120, clientY: 100 });
+    fireEvent.pointerMove(overlay, { clientX: 170, clientY: 120 });
+    fireEvent.pointerUp(overlay, { clientX: 170, clientY: 120 });
+    await waitFor(() => expect(view.state.doc.toString()).toContain('"size":{"A":[130,60]}'));
+
+    const seAfter = overlay.querySelector<SVGRectElement>('[data-resize-node="A"][data-resize-handle="se"]')!;
+    fireEvent.doubleClick(seAfter);
+    await waitFor(() => expect(view.state.doc.toString()).not.toContain('"size"'));
+  });
 });

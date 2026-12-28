@@ -36,6 +36,7 @@ import {
   applyMermaidLayoutToSvg,
   computeAlignedPositions,
   computeDistributedPositions,
+  computeNodeResize,
   computeQuickAddPreview,
   computeSnapGuides,
   extractSvgGeometry,
@@ -44,6 +45,8 @@ import {
   shouldApplyMermaidLayout,
   type AlignKind,
   type DistributeAxis,
+  type ResizeHandle,
+  type SizeMatchGuide,
   type SnapGuide,
   type SvgDiagramGeometry,
   type SvgPoint,
@@ -352,6 +355,75 @@ function ShapesRailGlyph() {
 
 /** Lucidchart-style distance (SVG px) outside a node border where N/E/S/W connector dots sit. */
 const PORT_DOT_OFFSET = 10;
+/** Slightly further outward offset when a selected node displays the 8 Lucidchart resize squares on its border. */
+const SELECTED_PORT_DOT_OFFSET = 12;
+
+const CORNER_RESIZE_HANDLES: readonly ResizeHandle[] = ["nw", "ne", "se", "sw"];
+
+function isResizeHandle(value: string | null): value is ResizeHandle {
+  return (
+    value === "nw" ||
+    value === "n" ||
+    value === "ne" ||
+    value === "e" ||
+    value === "se" ||
+    value === "s" ||
+    value === "sw" ||
+    value === "w"
+  );
+}
+
+function resizeHandlePoint(box: SvgRect, handle: ResizeHandle): SvgPoint {
+  switch (handle) {
+    case "nw":
+      return { x: box.x, y: box.y };
+    case "n":
+      return { x: box.cx, y: box.y };
+    case "ne":
+      return { x: box.x + box.width, y: box.y };
+    case "e":
+      return { x: box.x + box.width, y: box.cy };
+    case "se":
+      return { x: box.x + box.width, y: box.y + box.height };
+    case "s":
+      return { x: box.cx, y: box.y + box.height };
+    case "sw":
+      return { x: box.x, y: box.y + box.height };
+    case "w":
+      return { x: box.x, y: box.cy };
+  }
+}
+
+function visibleResizeHandlesForBox(box: SvgRect): ResizeHandle[] {
+  const handles: ResizeHandle[] = [...CORNER_RESIZE_HANDLES];
+  if (box.width >= 40) handles.push("n", "s");
+  if (box.height >= 34) handles.push("e", "w");
+  return handles;
+}
+
+function buildResizedLayout(
+  initialLayout: ReturnType<typeof parseMermaidLayout>,
+  nodeId: string,
+  startBox: SvgRect,
+  size: [number, number],
+  center: [number, number],
+): ReturnType<typeof parseMermaidLayout> {
+  const nextLayout: ReturnType<typeof parseMermaidLayout> = {
+    nodes: { ...initialLayout.nodes },
+    ...(initialLayout.pos ? { pos: { ...initialLayout.pos } } : {}),
+    size: { ...(initialLayout.size ?? {}), [nodeId]: size },
+    ...(initialLayout.edges ? { edges: { ...initialLayout.edges } } : {}),
+  };
+  const dcx = center[0] - startBox.cx;
+  const dcy = center[1] - startBox.cy;
+  if (nextLayout.pos?.[nodeId]) {
+    nextLayout.pos[nodeId] = center;
+  } else if (Math.abs(dcx) > 0.25 || Math.abs(dcy) > 0.25) {
+    const prev = initialLayout.nodes[nodeId] ?? [0, 0];
+    nextLayout.nodes[nodeId] = [Math.round(prev[0] + dcx), Math.round(prev[1] + dcy)];
+  }
+  return nextLayout;
+}
 
 function outerPortPoint(box: SvgRect, side: EdgePortSide, offset = PORT_DOT_OFFSET): SvgPoint {
   switch (side) {
@@ -1056,6 +1128,19 @@ type DragSession =
       lastDy: number;
     }
   | {
+      kind: "resizeNode";
+      nodeId: string;
+      handle: ResizeHandle;
+      startSvg: SvgPoint;
+      startBox: SvgRect;
+      initialLayout: ReturnType<typeof parseMermaidLayout>;
+      baseGeometry: SvgDiagramGeometry;
+      moved: boolean;
+      lastSize: [number, number];
+      lastCenter: [number, number];
+      lastBox: SvgRect;
+    }
+  | {
       kind: "connect";
       fromId: string;
       fromPort?: EdgePortSide;
@@ -1100,6 +1185,27 @@ function snapGuidesEqual(a: readonly SnapGuide[], b: readonly SnapGuide[]): bool
     const x = a[i]!;
     const y = b[i]!;
     if (x.axis !== y.axis || x.pos !== y.pos || x.from !== y.from || x.to !== y.to) return false;
+  }
+  return true;
+}
+
+function sizeMatchesEqual(a: readonly SizeMatchGuide[], b: readonly SizeMatchGuide[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.axis !== y.axis ||
+      x.value !== y.value ||
+      x.targetBox.x !== y.targetBox.x ||
+      x.targetBox.y !== y.targetBox.y ||
+      x.targetBox.width !== y.targetBox.width ||
+      x.targetBox.height !== y.targetBox.height ||
+      x.matchBox.x !== y.matchBox.x ||
+      x.matchBox.y !== y.matchBox.y
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -1209,6 +1315,7 @@ function pinCurrentNodePositions(
   return writeMermaidLayout(nextSource, {
     nodes: {},
     pos,
+    ...(layout.size ? { size: layout.size } : {}),
     ...(layout.edges ? { edges: layout.edges } : {}),
   });
 }
@@ -1269,7 +1376,13 @@ export function MermaidVisualEditor({
   const [defaultEdgeRoute, setDefaultEdgeRoute] = useState<"elbow" | "curved" | "straight">("elbow");
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
-  const [activeDragKind, setActiveDragKind] = useState<"moveNodes" | "bendEdge" | null>(null);
+  const [sizeMatchGuides, setSizeMatchGuides] = useState<SizeMatchGuide[]>([]);
+  const [resizePreview, setResizePreview] = useState<{
+    nodeId: string;
+    box: SvgRect;
+    size: [number, number];
+  } | null>(null);
+  const [activeDragKind, setActiveDragKind] = useState<"moveNodes" | "bendEdge" | "resizeNode" | null>(null);
   const [connectPreview, setConnectPreview] = useState<{ from: SvgPoint; to: SvgPoint } | null>(null);
   const [duplicateGhosts, setDuplicateGhosts] = useState<Array<{ id: string; box: SvgRect }>>([]);
   const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
@@ -1777,6 +1890,26 @@ export function MermaidVisualEditor({
     [commitSource, defaultEdgeRoute, geometry, openInlineLabelForNode, source],
   );
 
+  const handleResetNodeSize = useCallback(
+    (nodeId: string) => {
+      const layout = parseMermaidLayout(source);
+      if (!layout.size?.[nodeId]) return;
+      const nextSize = { ...layout.size };
+      delete nextSize[nodeId];
+      const nextSource = writeMermaidLayout(source, {
+        ...layout,
+        ...(Object.keys(nextSize).length > 0 ? { size: nextSize } : { size: undefined }),
+      });
+      const svg = getActiveSvg();
+      if (svg) {
+        applyMermaidLayoutToSvg(svg, nextSource);
+        setGeometry(extractSvgGeometry(svg, nextSource));
+      }
+      commitSource(nextSource);
+    },
+    [commitSource, getActiveSvg, source],
+  );
+
   const handleNudgeSelectedNodes = useCallback(
     (dx: number, dy: number) => {
       if (kind.mode !== "flowchart" || activeSelectedNodeIds.length === 0) return;
@@ -1784,6 +1917,7 @@ export function MermaidVisualEditor({
       const nextLayout: ReturnType<typeof parseMermaidLayout> = {
         nodes: { ...layout.nodes },
         ...(layout.pos ? { pos: { ...layout.pos } } : {}),
+        ...(layout.size ? { size: { ...layout.size } } : {}),
         ...(layout.edges ? { edges: { ...layout.edges } } : {}),
       };
       for (const id of activeSelectedNodeIds) {
@@ -2232,6 +2366,33 @@ export function MermaidVisualEditor({
       const target = e.target as Element;
       const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, geometry.viewBox);
 
+      // 0. Lucidchart 8-handle node resize (defer capture until >= 2px move so double-click resets size)
+      const resizeNodeId = target.getAttribute("data-resize-node");
+      const resizeHandleAttr = target.getAttribute("data-resize-handle");
+      if (resizeNodeId && isResizeHandle(resizeHandleAttr)) {
+        const nodeGeom = geometry.nodes.find((n) => n.id === resizeNodeId);
+        if (nodeGeom) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedNodeIds([resizeNodeId]);
+          setSelectedEdgeIndex(null);
+          dragRef.current = {
+            kind: "resizeNode",
+            nodeId: resizeNodeId,
+            handle: resizeHandleAttr,
+            startSvg: pt,
+            startBox: nodeGeom.box,
+            initialLayout: parseMermaidLayout(source),
+            baseGeometry: geometry,
+            moved: false,
+            lastSize: [Math.round(nodeGeom.box.width), Math.round(nodeGeom.box.height)],
+            lastCenter: [Math.round(nodeGeom.box.cx), Math.round(nodeGeom.box.cy)],
+            lastBox: nodeGeom.box,
+          };
+          return;
+        }
+      }
+
       // 1. Edge endpoint handle drag -> rewire source/target node or change attachment port
       const endpointEdgeAttr = target.getAttribute("data-endpoint-edge");
       const endpointEnd = target.getAttribute("data-endpoint-end");
@@ -2369,8 +2530,41 @@ export function MermaidVisualEditor({
         return;
       }
 
-      const activeViewBox = drag.kind === "moveNodes" ? drag.baseGeometry.viewBox : geometry.viewBox;
+      const activeViewBox =
+        drag.kind === "moveNodes" || drag.kind === "resizeNode" ? drag.baseGeometry.viewBox : geometry.viewBox;
       const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, activeViewBox);
+
+      if (drag.kind === "resizeNode") {
+        const rawDx = pt.x - drag.startSvg.x;
+        const rawDy = pt.y - drag.startSvg.y;
+        if (!drag.moved && Math.hypot(rawDx, rawDy) < 2) return;
+        if (!drag.moved) {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setActiveDragKind("resizeNode");
+        }
+        drag.moved = true;
+        const res = computeNodeResize(drag.nodeId, drag.handle, drag.startBox, rawDx, rawDy, drag.baseGeometry, {
+          lockAspect: e.shiftKey,
+          fromCenter: e.altKey,
+        });
+        drag.lastSize = res.size;
+        drag.lastCenter = res.center;
+        drag.lastBox = res.box;
+        setSnapGuides((prev) => (snapGuidesEqual(prev, res.guides) ? prev : res.guides));
+        setSizeMatchGuides((prev) => (sizeMatchesEqual(prev, res.sizeMatches) ? prev : res.sizeMatches));
+        setResizePreview({ nodeId: drag.nodeId, box: res.box, size: res.size });
+        if (svg) {
+          const previewLayout = buildResizedLayout(
+            drag.initialLayout,
+            drag.nodeId,
+            drag.startBox,
+            res.size,
+            res.center,
+          );
+          applyMermaidLayoutToSvg(svg, source, previewLayout, { preserveViewBox: true });
+        }
+        return;
+      }
 
       if (drag.kind === "moveNodes") {
         const rawDx = pt.x - drag.startSvg.x;
@@ -2415,6 +2609,7 @@ export function MermaidVisualEditor({
           const previewLayout: ReturnType<typeof parseMermaidLayout> = {
             nodes: { ...drag.initialLayout.nodes },
             ...(drag.initialLayout.pos ? { pos: { ...drag.initialLayout.pos } } : {}),
+            ...(drag.initialLayout.size ? { size: { ...drag.initialLayout.size } } : {}),
             ...(drag.initialLayout.edges ? { edges: { ...drag.initialLayout.edges } } : {}),
           };
           for (const id of drag.nodeIds) {
@@ -2489,6 +2684,7 @@ export function MermaidVisualEditor({
           const previewLayout: ReturnType<typeof parseMermaidLayout> = {
             nodes: { ...drag.initialLayout.nodes },
             ...(drag.initialLayout.pos ? { pos: { ...drag.initialLayout.pos } } : {}),
+            ...(drag.initialLayout.size ? { size: { ...drag.initialLayout.size } } : {}),
             edges: {
               ...(drag.initialLayout.edges ?? {}),
               [String(drag.edgeIndex)]: {
@@ -2527,6 +2723,8 @@ export function MermaidVisualEditor({
       dragRef.current = null;
       setActiveDragKind(null);
       setSnapGuides((prev) => (prev.length === 0 ? prev : []));
+      setSizeMatchGuides((prev) => (prev.length === 0 ? prev : []));
+      setResizePreview(null);
       setConnectPreview(null);
       setSnapTarget(null);
       setDuplicateGhosts([]);
@@ -2540,8 +2738,27 @@ export function MermaidVisualEditor({
       }
       if (!drag || !geometry) return;
 
-      const activeViewBox = drag.kind === "moveNodes" ? drag.baseGeometry.viewBox : geometry.viewBox;
+      const activeViewBox =
+        drag.kind === "moveNodes" || drag.kind === "resizeNode" ? drag.baseGeometry.viewBox : geometry.viewBox;
       const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, activeViewBox);
+
+      if (drag.kind === "resizeNode" && drag.moved) {
+        const nextLayout = buildResizedLayout(
+          drag.initialLayout,
+          drag.nodeId,
+          drag.startBox,
+          drag.lastSize,
+          drag.lastCenter,
+        );
+        const nextSource = writeMermaidLayout(source, nextLayout);
+        const svg = getActiveSvg();
+        if (svg) {
+          applyMermaidLayoutToSvg(svg, nextSource);
+          setGeometry(extractSvgGeometry(svg, nextSource));
+        }
+        commitSource(nextSource);
+        return;
+      }
 
       if (drag.kind === "moveNodes" && drag.moved) {
         if (drag.duplicateOnDrop) {
@@ -2574,6 +2791,7 @@ export function MermaidVisualEditor({
         const nextLayout: ReturnType<typeof parseMermaidLayout> = {
           nodes: { ...drag.initialLayout.nodes },
           ...(drag.initialLayout.pos ? { pos: { ...drag.initialLayout.pos } } : {}),
+          ...(drag.initialLayout.size ? { size: { ...drag.initialLayout.size } } : {}),
           ...(drag.initialLayout.edges ? { edges: { ...drag.initialLayout.edges } } : {}),
         };
         for (const id of drag.nodeIds) {
@@ -2710,6 +2928,7 @@ export function MermaidVisualEditor({
         const nextLayout: ReturnType<typeof parseMermaidLayout> = {
           nodes: { ...drag.initialLayout.nodes },
           ...(drag.initialLayout.pos ? { pos: { ...drag.initialLayout.pos } } : {}),
+          ...(drag.initialLayout.size ? { size: { ...drag.initialLayout.size } } : {}),
           edges: {
             ...(drag.initialLayout.edges ?? {}),
             [String(drag.edgeIndex)]: {
@@ -2755,7 +2974,7 @@ export function MermaidVisualEditor({
       const yPct =
         geometry.viewBox.height > 0 ? clampPct(((pt.y - geometry.viewBox.y) / geometry.viewBox.height) * 100) : 50;
 
-      const nodeId = target.getAttribute("data-hit-node");
+      const nodeId = target.getAttribute("data-hit-node") ?? target.getAttribute("data-resize-node");
       if (nodeId) {
         e.preventDefault();
         e.stopPropagation();
@@ -2793,6 +3012,13 @@ export function MermaidVisualEditor({
       if (!isVisualActive || kind.mode !== "flowchart" || !geometry) return;
       const target = e.target as Element;
       const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, geometry.viewBox);
+      const resizeNodeId = target.getAttribute("data-resize-node");
+      if (resizeNodeId) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleResetNodeSize(resizeNodeId);
+        return;
+      }
       const nodeId = target.getAttribute("data-hit-node");
       if (nodeId) {
         e.preventDefault();
@@ -2829,6 +3055,7 @@ export function MermaidVisualEditor({
     [
       geometry,
       handleAddNode,
+      handleResetNodeSize,
       isVisualActive,
       kind.mode,
       openInlineLabelForEdge,
@@ -4290,18 +4517,25 @@ export function MermaidVisualEditor({
                   </g>
                 )}
 
-                {/* Node hit boxes + Smart/Port snap halo + Lucidchart-style outside N/E/S/W hover ports */}
+                {/* Node hit boxes + Smart/Port snap halo + Lucidchart 8 resize handles + outward N/E/S/W ports */}
                 {geometry.nodes.map((node) => {
                   const isSelected = activeSelectedNodeIds.includes(node.id);
                   const isSnapTarget = snapTarget?.nodeId === node.id;
+                  const isResizingThis = resizePreview?.nodeId === node.id;
+                  const showResizeHandles =
+                    activeDragKind === null && !inlineLabel && isSelected && activeSelectedNodeIds.length === 1;
                   const showPorts =
-                    activeDragKind !== "moveNodes" && (isSelected || hoveredNodeId === node.id || isSnapTarget);
+                    activeDragKind !== "moveNodes" &&
+                    activeDragKind !== "resizeNode" &&
+                    (isSelected || hoveredNodeId === node.id || isSnapTarget);
+                  const portOffset = showResizeHandles ? SELECTED_PORT_DOT_OFFSET : PORT_DOT_OFFSET;
                   const ports: Array<{ side: EdgePortSide; x: number; y: number }> = (
                     ["n", "e", "s", "w"] as const
                   ).map((side) => {
-                    const pt = outerPortPoint(node.box, side);
+                    const pt = outerPortPoint(node.box, side, portOffset);
                     return { side, x: pt.x, y: pt.y };
                   });
+                  const resizeHandles = showResizeHandles ? visibleResizeHandlesForBox(node.box) : [];
                   return (
                     <g
                       key={node.id}
@@ -4314,19 +4548,21 @@ export function MermaidVisualEditor({
                         setHoveredPort((prev) => (prev?.nodeId === node.id ? null : prev));
                       }}
                     >
-                      <rect
-                        x={node.box.x - 2}
-                        y={node.box.y - 2}
-                        width={node.box.width + 4}
-                        height={node.box.height + 4}
-                        rx={4}
-                        data-hit-node={node.id}
-                        className={clsx(
-                          styles.nodeHit,
-                          isSelected && styles.nodeHitSelected,
-                          isSnapTarget && styles.nodeHitConnectTarget,
-                        )}
-                      />
+                      {!isResizingThis && (
+                        <rect
+                          x={node.box.x - 2}
+                          y={node.box.y - 2}
+                          width={node.box.width + 4}
+                          height={node.box.height + 4}
+                          rx={showResizeHandles ? 1 : 4}
+                          data-hit-node={node.id}
+                          className={clsx(
+                            styles.nodeHit,
+                            isSelected && styles.nodeHitSelected,
+                            isSnapTarget && styles.nodeHitConnectTarget,
+                          )}
+                        />
+                      )}
                       {showPorts &&
                         ports.map((p) => {
                           const isSnappedPort =
@@ -4351,7 +4587,7 @@ export function MermaidVisualEditor({
                               <circle
                                 cx={p.x}
                                 cy={p.y}
-                                r={12}
+                                r={showResizeHandles ? 7 : 12}
                                 className={styles.portHitArea}
                                 data-port-node={node.id}
                                 data-port-side={p.side}
@@ -4359,6 +4595,30 @@ export function MermaidVisualEditor({
                             </g>
                           );
                         })}
+                      {resizeHandles.map((handle) => {
+                        const hp = resizeHandlePoint(node.box, handle);
+                        return (
+                          <g key={handle} className={styles.resizeGroup}>
+                            <rect
+                              x={hp.x - 3.25}
+                              y={hp.y - 3.25}
+                              width={6.5}
+                              height={6.5}
+                              rx={1}
+                              className={styles.resizeHandle}
+                            />
+                            <rect
+                              x={hp.x - 4}
+                              y={hp.y - 4}
+                              width={8}
+                              height={8}
+                              className={clsx(styles.resizeHitArea, styles[`resize_${handle}`])}
+                              data-resize-node={node.id}
+                              data-resize-handle={handle}
+                            />
+                          </g>
+                        );
+                      })}
                     </g>
                   );
                 })}
@@ -4432,6 +4692,79 @@ export function MermaidVisualEditor({
                     className={styles.quickAddGhostNode}
                   />
                 ))}
+
+                {/* Live resize outline + Lucidchart equal-size brackets + W × H pill */}
+                {resizePreview && (
+                  <g data-mermaid-resize-preview="">
+                    <rect
+                      x={resizePreview.box.x - 1}
+                      y={resizePreview.box.y - 1}
+                      width={resizePreview.box.width + 2}
+                      height={resizePreview.box.height + 2}
+                      rx={1}
+                      className={styles.resizePreviewBox}
+                    />
+                    {sizeMatchGuides.map((m) =>
+                      m.axis === "w" ? (
+                        <g key={`sm-w-${m.value}-${m.matchBox.x}-${m.matchBox.y}`}>
+                          {(
+                            [
+                              ["target", m.targetBox],
+                              ["match", m.matchBox],
+                            ] as const
+                          ).map(([role, b]) => {
+                            const y = b.y + b.height + 10;
+                            return (
+                              <g key={role}>
+                                <line x1={b.x} y1={y} x2={b.x + b.width} y2={y} className={styles.sizeMatchLine} />
+                                <line x1={b.x} y1={y - 3} x2={b.x} y2={y + 3} className={styles.sizeMatchLine} />
+                                <line
+                                  x1={b.x + b.width}
+                                  y1={y - 3}
+                                  x2={b.x + b.width}
+                                  y2={y + 3}
+                                  className={styles.sizeMatchLine}
+                                />
+                              </g>
+                            );
+                          })}
+                        </g>
+                      ) : (
+                        <g key={`sm-h-${m.value}-${m.matchBox.x}-${m.matchBox.y}`}>
+                          {(
+                            [
+                              ["target", m.targetBox],
+                              ["match", m.matchBox],
+                            ] as const
+                          ).map(([role, b]) => {
+                            const x = b.x + b.width + 10;
+                            return (
+                              <g key={role}>
+                                <line x1={x} y1={b.y} x2={x} y2={b.y + b.height} className={styles.sizeMatchLine} />
+                                <line x1={x - 3} y1={b.y} x2={x + 3} y2={b.y} className={styles.sizeMatchLine} />
+                                <line
+                                  x1={x - 3}
+                                  y1={b.y + b.height}
+                                  x2={x + 3}
+                                  y2={b.y + b.height}
+                                  className={styles.sizeMatchLine}
+                                />
+                              </g>
+                            );
+                          })}
+                        </g>
+                      ),
+                    )}
+                    <g
+                      transform={`translate(${resizePreview.box.cx}, ${resizePreview.box.y + resizePreview.box.height + 24})`}
+                    >
+                      <rect x={-36} y={-9} width={72} height={18} rx={4} className={styles.resizeBadgeBg} />
+                      <text x={0} y={0} className={styles.resizeBadgeText}>
+                        {`${resizePreview.size[0]} × ${resizePreview.size[1]}`}
+                      </text>
+                    </g>
+                  </g>
+                )}
 
                 {/* Magnetic snap alignment guides */}
                 {snapGuides.map((g) =>
@@ -4566,6 +4899,21 @@ export function MermaidVisualEditor({
                       <Icon name="layers" size={12} />
                       <span>{tx("Wrap in subgraph")}</span>
                     </button>
+                    {Boolean(parseMermaidLayout(source).size?.[contextMenu.nodeId]) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={styles.contextMenuItem}
+                        onClick={() => {
+                          const id = contextMenu.nodeId;
+                          setContextMenu(null);
+                          handleResetNodeSize(id);
+                        }}
+                      >
+                        <Icon name="refresh" size={12} />
+                        <span>{tx("Reset size")}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
