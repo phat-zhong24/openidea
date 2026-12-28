@@ -1676,7 +1676,7 @@ export function MermaidVisualEditor({
     }
     const input = inlineInputRef.current;
     if (!input) return;
-    input.focus();
+    input.focus({ preventScroll: true });
     if (inlineLabel.selectAll === false) {
       const len = input.value.length;
       input.setSelectionRange(len, len);
@@ -1684,6 +1684,17 @@ export function MermaidVisualEditor({
       input.select();
     }
   }, [inlineLabel]);
+
+  // Auto-size group title and edge label textareas to their content height so wrapped lines never clip.
+  useLayoutEffect(() => {
+    if (!inlineLabel || inlineLabel.kind === "node") return;
+    const input = inlineInputRef.current;
+    if (!input) return;
+    input.style.height = "auto";
+    if (input.scrollHeight > 0) {
+      input.style.height = `${input.scrollHeight}px`;
+    }
+  }, [inlineLabel, inlineLabelDraft, geometry]);
 
   useEffect(() => {
     if (inlineLabel?.kind !== "node") return;
@@ -1735,7 +1746,18 @@ export function MermaidVisualEditor({
       }
     } else if (inlineLabel.kind === "subgraph") {
       const sgg = geometry?.subgraphs.find((s) => s.id === inlineLabel.id);
-      hideEl(sgg?.element.querySelector<SVGGElement>("g.cluster-label"));
+      const labelG = sgg?.element.querySelector<SVGGElement>("g.cluster-label");
+      const input = inlineInputRef.current;
+      if (input) {
+        const textSample = labelG?.querySelector<HTMLElement>(
+          "foreignObject .nodeLabel, foreignObject p, foreignObject span",
+        );
+        const baseFontPx = (textSample ? Number.parseFloat(getComputedStyle(textSample).fontSize) : NaN) || 14;
+        input.style.fontSize = `${Math.max(10, Number((baseFontPx * scale).toFixed(2)))}px`;
+        const computedColor = textSample ? getComputedStyle(textSample).color : "";
+        if (computedColor) input.style.color = computedColor;
+      }
+      hideEl(labelG);
     }
 
     return () => {
@@ -6194,9 +6216,83 @@ export function MermaidVisualEditor({
                   );
                 }
 
+                if (inlineLabel.kind === "subgraph") {
+                  const sgg = geometry?.subgraphs.find((s) => s.id === inlineLabel.id);
+                  const vb = geometry?.viewBox;
+                  const foW =
+                    Number.parseFloat(
+                      sgg?.element.querySelector("g.cluster-label foreignObject")?.getAttribute("width") ?? "0",
+                    ) || 0;
+                  const targetSvgW =
+                    sgg && vb && vb.width > 0
+                      ? Math.min(vb.width, Math.max(140, sgg.box.width - 16, foW + 24))
+                      : undefined;
+                  const widthPct =
+                    targetSvgW !== undefined && vb && vb.width > 0
+                      ? Math.min(100, (targetSvgW / vb.width) * 100)
+                      : undefined;
+                  const rawCxPct =
+                    sgg && vb && vb.width > 0 ? ((sgg.box.cx - vb.x) / vb.width) * 100 : inlineLabel.xPct;
+                  const cxPct =
+                    widthPct !== undefined
+                      ? Math.max(widthPct / 2, Math.min(100 - widthPct / 2, rawCxPct))
+                      : clampPct(rawCxPct);
+                  const topPct =
+                    sgg && vb && vb.height > 0
+                      ? Math.max(0, Math.min(94, ((sgg.box.y + 4 - vb.y) / vb.height) * 100))
+                      : inlineLabel.yPct;
+                  return (
+                    <form
+                      data-mermaid-inline-label="subgraph"
+                      className={styles.inlineLabelGroupForm}
+                      style={{
+                        left: `${cxPct}%`,
+                        top: `${topPct}%`,
+                        ...(widthPct !== undefined ? { width: `${widthPct}%` } : { minWidth: "240px" }),
+                      }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        commitInlineLabel();
+                      }}
+                    >
+                      <textarea
+                        ref={inlineInputRef}
+                        className={styles.inlineLabelGroupInput}
+                        aria-label={tx("Diagram label")}
+                        rows={1}
+                        value={inlineLabelDraft}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setInlineLabelDraft(nextVal);
+                          if (inlineLabelActiveRef.current) {
+                            inlineLabelActiveRef.current.draft = nextVal;
+                          }
+                        }}
+                        onBlur={(e) => {
+                          const nextFocused = e.relatedTarget as HTMLElement | null;
+                          if (nextFocused?.closest("[data-mermaid-text-toolbar]")) return;
+                          commitInlineLabel();
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            cancelInlineLabel();
+                          } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                            e.preventDefault();
+                            commitInlineLabel();
+                          }
+                        }}
+                      />
+                    </form>
+                  );
+                }
+
+                const longestEdgeLine = Math.max(14, ...inlineLabelDraft.split("\n").map((l) => l.length));
+                const edgeWidthPx = Math.min(460, Math.max(150, longestEdgeLine * 7.6 + 28));
                 return (
                   <form
-                    data-mermaid-inline-label=""
+                    data-mermaid-inline-label="edge"
                     className={styles.inlineLabelForm}
                     style={{ left: `${inlineLabel.xPct}%`, top: `${inlineLabel.yPct}%` }}
                     onSubmit={(e) => {
@@ -6207,6 +6303,7 @@ export function MermaidVisualEditor({
                     <textarea
                       ref={inlineInputRef}
                       className={styles.inlineLabelInput}
+                      style={{ width: `${edgeWidthPx}px` }}
                       aria-label={tx("Diagram label")}
                       rows={Math.max(1, Math.min(8, inlineLabelDraft.split("\n").length))}
                       value={inlineLabelDraft}

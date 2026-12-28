@@ -613,11 +613,12 @@
 .inlineLabelInput {
   display: block;
   min-width: 140px;
-  max-width: 320px;
+  max-width: 480px;
   min-height: 24px;
   padding: var(--space-1) var(--space-1-5);
   border: none;
   resize: none;
+  overflow: hidden;
   background: var(--bg-input);
   color: var(--fg-strong);
   font-family: var(--font-ui);
@@ -628,6 +629,46 @@
 }
 
 .inlineLabelInput:focus {
+  outline: none;
+}
+
+/* Full-header in-place editor sized directly to a Group's rendered box width */
+.inlineLabelGroupForm {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 2px var(--space-1-5);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--bg-popup) 94%, transparent);
+  box-shadow: var(--shadow-popup, 0 4px 12px color-mix(in srgb, var(--fg-strong) 12%, transparent));
+  transform: translate(-50%, 0);
+}
+
+.inlineLabelGroupInput {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 22px;
+  padding: 2px var(--space-1);
+  border: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--fg-strong);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
+  caret-color: var(--accent);
+}
+
+.inlineLabelGroupInput:focus {
   outline: none;
 }
 

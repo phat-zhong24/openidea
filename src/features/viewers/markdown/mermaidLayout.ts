@@ -1080,6 +1080,30 @@ function applyClusterRectToElement(
   const origRect = parseNumberTuple(rect.getAttribute(ORIG_RECT_ATTR), 4);
   if (!origRect) return false;
   const [ox, oy, ow, oh] = origRect as [number, number, number, number];
+  const fo = labelG?.querySelector<SVGForeignObjectElement>("foreignObject") ?? null;
+  const div = fo?.querySelector<HTMLElement>("div") ?? null;
+
+  if (fo && !fo.hasAttribute(ORIG_FO_ATTR)) {
+    const fw = Number.parseFloat(fo.getAttribute("width") ?? "0") || Math.max(40, ow - 24);
+    const fh = Number.parseFloat(fo.getAttribute("height") ?? "0") || 24;
+    fo.setAttribute(ORIG_FO_ATTR, `${fw},${fh}`);
+  }
+  if (div && !div.hasAttribute(ORIG_DIV_STYLE_ATTR)) {
+    div.setAttribute(ORIG_DIV_STYLE_ATTR, div.getAttribute("style") ?? "");
+  }
+
+  const restoreClusterLabelBox = () => {
+    const origFo = fo ? parseNumberTuple(fo.getAttribute(ORIG_FO_ATTR), 2) : null;
+    if (fo && origFo) {
+      fo.setAttribute("width", String(origFo[0]));
+      fo.setAttribute("height", String(origFo[1]));
+    }
+    if (div && div.hasAttribute(ORIG_DIV_STYLE_ATTR)) {
+      const origStyle = div.getAttribute(ORIG_DIV_STYLE_ATTR) ?? "";
+      if (origStyle) div.setAttribute("style", origStyle);
+      else div.removeAttribute("style");
+    }
+  };
 
   if (!targetRect) {
     if (!g.hasAttribute(APPLIED_CLUSTER_RECT_ATTR)) return false;
@@ -1087,6 +1111,7 @@ function applyClusterRectToElement(
     rect.setAttribute("y", String(oy));
     rect.setAttribute("width", String(ow));
     rect.setAttribute("height", String(oh));
+    restoreClusterLabelBox();
     if (labelG && labelG.hasAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR)) {
       const origTr = labelG.getAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR) ?? "";
       if (origTr) labelG.setAttribute("transform", origTr);
@@ -1112,12 +1137,37 @@ function applyClusterRectToElement(
   if (labelG) {
     const origTr = labelG.getAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR) ?? "";
     const [origLx, origLy] = parseTransformTranslate(origTr);
-    // Keep Mermaid's original horizontal centering offset (`origLx - origCx`) and top margin (`origLy - oy`).
-    const origOffsetX = origLx - (ox + ow / 2);
     const origTopMargin = origLy - oy;
-    const nextLx = localX + width / 2 + origOffsetX;
-    const nextLy = localY + origTopMargin;
-    labelG.setAttribute("transform", replaceTransformTranslate(origTr, nextLx, nextLy));
+    const origFo = fo ? parseNumberTuple(fo.getAttribute(ORIG_FO_ATTR), 2) : null;
+    const availW = Math.max(48, Math.round(width - 24));
+
+    if (fo && origFo && availW < origFo[0]!) {
+      // Group box was resized narrower than its title: wrap the cluster title cleanly inside `availW`.
+      fo.setAttribute("width", String(availW));
+      let nextH = origFo[1]!;
+      if (div) {
+        div.style.display = "block";
+        div.style.width = "100%";
+        div.style.maxWidth = `${availW}px`;
+        div.style.whiteSpace = "normal";
+        div.style.overflowWrap = "break-word";
+        div.style.textAlign = "center";
+        if (div.isConnected && div.scrollHeight > 0) {
+          nextH = Math.max(18, Math.ceil(div.scrollHeight));
+        }
+      }
+      fo.setAttribute("height", String(nextH));
+      const nextLx = localX + width / 2 - availW / 2;
+      const nextLy = localY + origTopMargin;
+      labelG.setAttribute("transform", replaceTransformTranslate(origTr, nextLx, nextLy));
+    } else {
+      restoreClusterLabelBox();
+      // Keep Mermaid's original horizontal centering offset (`origLx - origCx`) and top margin (`origLy - oy`).
+      const origOffsetX = origLx - (ox + ow / 2);
+      const nextLx = localX + width / 2 + origOffsetX;
+      const nextLy = localY + origTopMargin;
+      labelG.setAttribute("transform", replaceTransformTranslate(origTr, nextLx, nextLy));
+    }
   }
 
   g.setAttribute(

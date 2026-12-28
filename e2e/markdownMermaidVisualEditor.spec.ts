@@ -1138,6 +1138,23 @@ test("supports full Group UX in real Mermaid: Cmd+G group + inline rename, Group
   await page.mouse.up();
   await expect.poll(() => readMarkdownDoc(page)).toContain('"clusters":{"sg1":[');
 
+  // 3b. Resize the group wider, then double-click its header -> inline title editor matches the resized group width (not a narrow 140px box)
+  const sgSeBox = (await overlay.locator('[data-resize-subgraph="sg1"][data-resize-handle="se"]').boundingBox())!;
+  await page.mouse.move(sgSeBox.x + sgSeBox.width / 2, sgSeBox.y + sgSeBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sgSeBox.x + sgSeBox.width / 2 + 160, sgSeBox.y + sgSeBox.height / 2 + 20, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => readMarkdownDoc(page)).toContain('"clusters":{"sg1":[');
+
+  const resizedHeader = overlay.locator('[data-hit-subgraph="sg1"]').last();
+  const resizedHeaderBox = (await resizedHeader.boundingBox())!;
+  await resizedHeader.dblclick();
+  const groupTitleForm = visual.locator('[data-mermaid-inline-label="subgraph"]');
+  await expect(groupTitleForm).toBeVisible();
+  const formBox = (await groupTitleForm.boundingBox())!;
+  expect(formBox.width).toBeGreaterThan(resizedHeaderBox.width * 0.85);
+  await groupTitleForm.getByLabel("Diagram label").press("Escape");
+
   // 4. Ungroup via Group properties bar -> removes outer frame while preserving A, B, and C
   await groupInspector.getByRole("button", { name: "Ungroup", exact: true }).click();
   await expect.poll(() => readMarkdownDoc(page)).not.toContain("subgraph sg1");

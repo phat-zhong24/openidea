@@ -623,7 +623,18 @@ describe("mermaid.ts integration with %% openidea-layout:", () => {
     // Original center=270, origLx=170 -> offset=-100; new center=280 -> nextLx=180, nextLy=150+6=156
     expect(seqlockLabel.getAttribute("transform")).toBe("translate(180, 156)");
 
-    // 3. computeSubgraphResize snaps SEQLOCK's left edge flush with FFI's left edge (x=20)
+    // 3. Resizing SEQLOCK narrower than its 200px cluster-label clamps & wraps the foreignObject cleanly inside width - 24
+    applyMermaidLayoutToSvg(svg, source, {
+      nodes: {},
+      clusters: { SEQLOCK: [40, 160, 160, 130] },
+    });
+    const seqlockFo = svg.querySelector<SVGForeignObjectElement>("#SEQLOCK > g.cluster-label foreignObject")!;
+    const seqlockDiv = seqlockFo.querySelector<HTMLElement>("div")!;
+    expect(Number(seqlockFo.getAttribute("width"))).toBe(136);
+    expect(seqlockDiv.style.whiteSpace).toBe("normal");
+    expect(seqlockLabel.getAttribute("transform")).toBe("translate(52, 166)");
+
+    // 4. computeSubgraphResize snaps SEQLOCK's left edge flush with FFI's left edge (x=20)
     applyMermaidLayoutToSvg(svg, source, { nodes: {} });
     const geom = extractSvgGeometry(svg, source);
     const seqBox = geom.subgraphs.find((s) => s.id === "SEQLOCK")!.box;
@@ -631,9 +642,10 @@ describe("mermaid.ts integration with %% openidea-layout:", () => {
     expect(snappedLeft.rect[0]).toBe(20);
     expect(snappedLeft.guides.some((g) => g.axis === "x" && g.pos === 20)).toBe(true);
 
-    // 4. Clearing clusters restores original rect & label transform cleanly
+    // 5. Clearing clusters restores original rect, foreignObject width, & label transform cleanly
     expect(Number(seqlockRect.getAttribute("x"))).toBe(40);
     expect(Number(seqlockRect.getAttribute("width"))).toBe(460);
+    expect(Number(seqlockFo.getAttribute("width"))).toBe(200);
     expect(seqlockLabel.getAttribute("transform")).toBe("translate(170, 166)");
   });
 });
