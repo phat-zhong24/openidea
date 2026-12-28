@@ -1168,3 +1168,87 @@ test("supports full Group UX in real Mermaid: Cmd+G group + inline rename, Group
   await expect.poll(() => readMarkdownDoc(page)).toContain("B[Gateway]");
   await expect.poll(() => readMarkdownDoc(page)).toContain("C[Database]");
 });
+
+test("deduplicates stale trailing %% openidea-layout: lines so group resize and move persist on mouse release", async ({
+  workbench: page,
+}) => {
+  const doc = [
+    "# Duplicate Layout Recovery",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    '  subgraph SEQLOCK["Read-Only Path"]',
+    "    SHM[Shared RAM] --> P0[Rank 0]",
+    "  end",
+    '  subgraph FFI["FFI Path"]',
+    "    S0[Cache] --> C0[Consumer]",
+    "  end",
+    "  style SEQLOCK fill:#74a7fe,stroke:#2563eb,color:#1f2328,font-weight:bold",
+    '%% openidea-layout: {"nodes":{"SHM":[-20,0]},"clusters":{"SEQLOCK":[10,10,500,200]}}',
+    "  style SHM font-size:18px",
+    '%% openidea-layout: {"nodes":{},"pos":{"A":[126,130]}}',
+    "```",
+    "",
+  ].join("\n");
+
+  await openMarkdownDoc(page, doc);
+  await page.getByRole("button", { name: "Live Preview", exact: true }).click();
+
+  const visual = page.locator("[data-mermaid-visual-editor]").first();
+  await expect(visual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+  await visual.hover();
+  await visual.getByRole("button", { name: "Edit", exact: true }).click();
+
+  const overlay = visual.locator("[data-mermaid-overlay]");
+  await expect(overlay).toBeVisible();
+
+  const readSeqlockRect = () =>
+    visual.locator("[data-md-mermaid-preview] svg").evaluate((svg) => {
+      const g =
+        svg.querySelector<SVGGElement>('g.cluster[data-openidea-cluster-id="SEQLOCK"]') ??
+        svg.querySelector<SVGGElement>("g.cluster#SEQLOCK")!;
+      const rect = g.querySelector<SVGRectElement>("rect")!;
+      return {
+        x: Number.parseFloat(rect.getAttribute("x") ?? "0"),
+        y: Number.parseFloat(rect.getAttribute("y") ?? "0"),
+        width: Number.parseFloat(rect.getAttribute("width") ?? "0"),
+        height: Number.parseFloat(rect.getAttribute("height") ?? "0"),
+      };
+    });
+
+  const before = await readSeqlockRect();
+
+  // 1. Select SEQLOCK and resize its SE handle (+100, +45) -> must stay resized after mouse release
+  const headerHit = overlay.locator('[data-hit-subgraph="SEQLOCK"]').last();
+  await headerHit.click();
+  const seBox = (await overlay.locator('[data-resize-subgraph="SEQLOCK"][data-resize-handle="se"]').boundingBox())!;
+  await page.mouse.move(seBox.x + seBox.width / 2, seBox.y + seBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(seBox.x + seBox.width / 2 + 100, seBox.y + seBox.height / 2 + 45, { steps: 6 });
+  await page.mouse.up();
+
+  await expect.poll(async () => (await readMarkdownDoc(page)).match(/%% openidea-layout:/g)?.length ?? 0).toBe(1);
+  const afterResize = await readSeqlockRect();
+  expect(afterResize.width).toBeGreaterThan(before.width + 50);
+  expect(afterResize.height).toBeGreaterThan(before.height + 20);
+
+  // 2. Drag SEQLOCK header (+60, +35) -> must stay at the new location after mouse release
+  const resizedHeaderBox = (await overlay.locator('[data-hit-subgraph="SEQLOCK"]').last().boundingBox())!;
+  await page.mouse.move(
+    resizedHeaderBox.x + resizedHeaderBox.width / 2,
+    resizedHeaderBox.y + resizedHeaderBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    resizedHeaderBox.x + resizedHeaderBox.width / 2 + 60,
+    resizedHeaderBox.y + resizedHeaderBox.height / 2 + 35,
+    { steps: 6 },
+  );
+  await page.mouse.up();
+
+  await expect.poll(async () => (await readSeqlockRect()).x).toBeGreaterThan(afterResize.x + 25);
+  const afterMove = await readSeqlockRect();
+  expect(afterMove.y).toBeGreaterThan(afterResize.y + 15);
+  expect(afterMove.width).toBeCloseTo(afterResize.width, 0);
+  expect((await readMarkdownDoc(page)).match(/%% openidea-layout:/g)).toHaveLength(1);
+});

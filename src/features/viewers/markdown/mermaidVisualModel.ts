@@ -985,7 +985,7 @@ export function parseMermaidLayout(source: string): MermaidLayoutData {
         ...(Object.keys(edges).length > 0 ? { edges } : {}),
       };
     } catch {
-      return { nodes: {} };
+      continue;
     }
   }
   return { nodes: {} };
@@ -1058,19 +1058,23 @@ export function writeMermaidLayout(source: string, layout: MermaidLayoutData): s
   };
   const commentLine = `${LAYOUT_COMMENT_PREFIX} ${JSON.stringify(payload)}`;
   const lines = source.split("\n");
-  const existingIdx = lines.findIndex((line) => line.trim().startsWith(LAYOUT_COMMENT_PREFIX));
-  if (existingIdx !== -1) {
-    const indentMatch = lines[existingIdx]!.match(/^(\s*)/);
-    lines[existingIdx] = `${indentMatch ? indentMatch[1] : ""}${commentLine}`;
-    return lines.join("\n");
+  const cleaned: string[] = [];
+  let preservedIndent = "";
+  for (const line of lines) {
+    if (line.trim().startsWith(LAYOUT_COMMENT_PREFIX)) {
+      const indentMatch = line.match(/^(\s*)/);
+      preservedIndent = indentMatch ? indentMatch[1]! : "";
+      continue;
+    }
+    cleaned.push(line);
   }
-  const cleaned = lines.filter((line) => !line.trim().startsWith(LAYOUT_COMMENT_PREFIX));
-  // Keep a clean newline if source ended with blank line.
+  const formattedComment = `${preservedIndent}${commentLine}`;
+  // Keep a single canonical trailing `%% openidea-layout:` comment (before any trailing blank line).
   const trailingBlank = cleaned.length > 0 && cleaned[cleaned.length - 1] === "";
   if (trailingBlank) {
-    cleaned.splice(cleaned.length - 1, 0, commentLine);
+    cleaned.splice(cleaned.length - 1, 0, formattedComment);
   } else {
-    cleaned.push(commentLine);
+    cleaned.push(formattedComment);
   }
   return cleaned.join("\n");
 }
@@ -1777,9 +1781,9 @@ function detectIndent(lines: string[], startAfter: number): string {
 function insertBeforeFooter(lines: string[], newLines: string[]): string[] {
   const out = [...lines];
   let insertAt = out.length;
-  // Insert before trailing blank lines and before `%% openidea-layout:`.
+  // Insert before trailing blank lines and before any `%% openidea-layout:` footer line.
   while (insertAt > 0 && out[insertAt - 1]!.trim() === "") insertAt--;
-  for (let i = out.length - 1; i >= 0; i--) {
+  for (let i = 0; i < out.length; i++) {
     if (out[i]!.trim().startsWith(LAYOUT_COMMENT_PREFIX)) {
       insertAt = Math.min(insertAt, i);
       break;

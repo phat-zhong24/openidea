@@ -1811,11 +1811,19 @@ export function MermaidVisualEditor({
     shapePrompt,
   ]);
 
+  const latestSourceRef = useRef(source);
+  useLayoutEffect(() => {
+    latestSourceRef.current = source;
+  }, [source]);
+
   const commitSource = useCallback(
     (next: string) => {
-      if (next !== source) onChangeSource(next);
+      if (next !== latestSourceRef.current) {
+        latestSourceRef.current = next;
+        onChangeSource(next);
+      }
     },
-    [onChangeSource, source],
+    [onChangeSource],
   );
 
   const openInlineLabelForNode = useCallback(
@@ -1930,17 +1938,18 @@ export function MermaidVisualEditor({
     if (!active) return;
     inlineLabelActiveRef.current = null;
     const { target, draft } = active;
+    const cur = latestSourceRef.current;
     if (target.kind === "node") {
-      commitSource(renameFlowchartNode(source, target.id, draft));
+      commitSource(renameFlowchartNode(cur, target.id, draft));
     } else if (target.kind === "edge") {
-      commitSource(renameFlowchartEdge(source, target.index, draft));
+      commitSource(renameFlowchartEdge(cur, target.index, draft));
     } else {
-      commitSource(renameFlowchartSubgraph(source, target.id, draft));
+      commitSource(renameFlowchartSubgraph(cur, target.id, draft));
     }
     setInlineLabel(null);
     setInlineSelectionFlags({ b: false, i: false, u: false, s: false });
     if (!pendingOutsideExitRef.current) focusCanvasRoot();
-  }, [commitSource, focusCanvasRoot, source]);
+  }, [commitSource, focusCanvasRoot]);
 
   useEffect(() => {
     commitInlineLabelRef.current = commitInlineLabel;
@@ -3774,7 +3783,7 @@ export function MermaidVisualEditor({
   );
 
   const applyStyleToNodes = (nodeIds: readonly string[], patch: Partial<FlowchartNodeStyle> | null) => {
-    let next = source;
+    let next = latestSourceRef.current;
     for (const id of nodeIds) {
       next = setFlowchartNodeStyle(next, id, patch);
     }
@@ -3786,7 +3795,7 @@ export function MermaidVisualEditor({
   };
 
   const applyShapeToSelectedNodes = (shape: FlowchartNodeShape) => {
-    let next = source;
+    let next = latestSourceRef.current;
     for (const id of activeSelectedNodeIds) {
       next = setFlowchartNodeShape(next, id, shape);
     }
@@ -3797,7 +3806,7 @@ export function MermaidVisualEditor({
 
   const applyStyleToTarget = (target: TextStyleTarget, patch: Partial<FlowchartNodeStyle> | null) => {
     if (target.kind === "subgraph") {
-      commitSource(setFlowchartSubgraphStyle(source, target.id, patch));
+      commitSource(setFlowchartSubgraphStyle(latestSourceRef.current, target.id, patch));
       return;
     }
     applyStyleToNodes(target.ids, patch);
@@ -4431,7 +4440,7 @@ export function MermaidVisualEditor({
           : {}),
       } as CSSProperties;
       const applyGroupStyle = (patch: Partial<FlowchartNodeStyle> | null) =>
-        commitSource(setFlowchartSubgraphStyle(source, sgId, patch));
+        commitSource(setFlowchartSubgraphStyle(latestSourceRef.current, sgId, patch));
 
       return (
         <div

@@ -725,4 +725,35 @@ describe("connector rewiring, reversing, and rich edge layout metadata", () => {
     expect(parsed.nodes.find((n) => n.id === "P0")?.subgraphId).toBeNull();
     expect(parsed.edges).toHaveLength(1);
   });
+
+  it("deduplicates multiple %% openidea-layout: lines on write so parseMermaidLayout always reads the updated layout", () => {
+    const duplicated = [
+      "flowchart LR",
+      '  subgraph SEQLOCK["Read-Only"]',
+      "    SHM[Shared] --> P0[Rank 0]",
+      "  end",
+      "  style SEQLOCK fill:#74a7fe,stroke:#2563eb",
+      '%% openidea-layout: {"nodes":{"SHM":[-20,0]},"clusters":{"SEQLOCK":[12,320,900,300]}}',
+      "  style SHM font-size:18px",
+      '%% openidea-layout: {"nodes":{},"pos":{"A":[126,130]}}',
+    ].join("\n");
+
+    const updated = writeMermaidLayout(duplicated, {
+      nodes: { SHM: [-38, 0], P0: [-38, 0] },
+      clusters: { SEQLOCK: [12, 329, 1025, 325] },
+    });
+
+    expect(updated.match(/%% openidea-layout:/g)).toHaveLength(1);
+    expect(
+      updated.trimEnd().endsWith('{"nodes":{"SHM":[-38,0],"P0":[-38,0]},"clusters":{"SEQLOCK":[12,329,1025,325]}}'),
+    ).toBe(true);
+    expect(parseMermaidLayout(updated)).toEqual({
+      nodes: { SHM: [-38, 0], P0: [-38, 0] },
+      clusters: { SEQLOCK: [12, 329, 1025, 325] },
+    });
+
+    // Adding a style line inserts before any existing openidea-layout footer comment (never between duplicates).
+    const withStyle = setFlowchartNodeStyle(duplicated, "P0", { fontSize: "16px" });
+    expect(withStyle.indexOf("style P0 font-size:16px")).toBeLessThan(withStyle.indexOf("%% openidea-layout:"));
+  });
 });

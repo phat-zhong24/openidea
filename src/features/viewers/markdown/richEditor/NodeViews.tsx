@@ -160,8 +160,10 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
     if (!editable) return;
     const pos = typeof getPos === "function" ? getPos() : undefined;
     if (typeof pos !== "number") return;
+    const currentNode = editor.state.doc.nodeAt(pos);
+    if (!currentNode || currentNode.type.name !== node.type.name) return;
     const from = pos + 1;
-    const to = from + node.content.size;
+    const to = from + currentNode.content.size;
     const tr = closeHistory(editor.state.tr);
     if (nextSource.length > 0) tr.insertText(nextSource, from, to);
     else tr.delete(from, to);

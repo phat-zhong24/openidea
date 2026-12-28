@@ -872,6 +872,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.click(within(textBar).getByRole("button", { name: "Text color: Rose" }));
     await waitFor(() => {
       const text = view.state.doc.toString();
+      expect(text.match(/^\s*style A\b/gm)).toHaveLength(1);
       expect(text).toContain("font-family:serif");
       expect(text).toContain("font-size:18px");
       expect(text).toContain("text-align:left");
@@ -1186,6 +1187,62 @@ describe("MermaidVisualEditor in Live Preview", () => {
       expect(text).not.toContain("subgraph sg1");
       expect(text).not.toContain("D[New node]");
       expect(text).toContain("A[API]");
+    });
+  });
+
+  it("self-heals duplicate %% openidea-layout: lines on group resize and drag so changes never snap back on release", async () => {
+    const doc = [
+      "```mermaid",
+      "flowchart LR",
+      '  subgraph SG1["Outer Group"]',
+      "    A[API] --> B[Service]",
+      "  end",
+      '%% openidea-layout: {"nodes":{"A":[-10,0]},"clusters":{"SG1":[20,20,180,120]}}',
+      "  style A font-size:18px",
+      '%% openidea-layout: {"nodes":{}}',
+      "```",
+      "",
+    ].join("\n");
+    const { view, rendered } = mountDoc(doc);
+
+    await waitFor(() => expect(rendered.container.querySelector("[data-md-mermaid-preview] svg")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+    const overlay = await waitFor(() => {
+      const el = rendered.container.querySelector<SVGSVGElement>("[data-mermaid-overlay]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    mockSvgBounds(overlay);
+
+    // Select SG1 and drag its SE handle (+60, +40) -> deduplicates layout comments and keeps the resized cluster rect
+    const sgHit = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="SG1"]')!;
+    fireEvent.pointerDown(sgHit, { button: 0, clientX: 60, clientY: 25 });
+    fireEvent.pointerUp(sgHit, { button: 0, clientX: 60, clientY: 25 });
+    const se = await waitFor(() =>
+      overlay.querySelector<SVGRectElement>('[data-resize-subgraph="SG1"][data-resize-handle="se"]')!,
+    );
+    fireEvent.pointerDown(se, { button: 0, clientX: 180, clientY: 140 });
+    fireEvent.pointerMove(overlay, { clientX: 240, clientY: 180 });
+    fireEvent.pointerUp(overlay, { clientX: 240, clientY: 180 });
+
+    await waitFor(() => {
+      const text = view.state.doc.toString();
+      expect(text.match(/%% openidea-layout:/g)).toHaveLength(1);
+      expect(text).toContain('"clusters":{"SG1":[20,20,220,160]}');
+    });
+
+    // Drag SG1 header (+30, +25) -> moves the resized group and persists new position without reverting
+    const movedSgHit = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="SG1"]')!;
+    fireEvent.pointerDown(movedSgHit, { button: 0, clientX: 60, clientY: 25 });
+    fireEvent.pointerMove(overlay, { clientX: 90, clientY: 50 });
+    fireEvent.pointerUp(overlay, { clientX: 90, clientY: 50 });
+
+    await waitFor(() => {
+      const text = view.state.doc.toString();
+      expect(text.match(/%% openidea-layout:/g)).toHaveLength(1);
+      expect(text).toContain('"clusters":{"SG1":[50,47,220,160]}');
+      expect(text).toContain('"A":[30,27]');
     });
   });
 });
