@@ -39,6 +39,7 @@ import {
   computeNodeResize,
   computeQuickAddPreview,
   computeSnapGuides,
+  computeSubgraphResize,
   extractSvgGeometry,
   nearestPortSide,
   portPointOfBox,
@@ -412,6 +413,7 @@ function buildResizedLayout(
     nodes: { ...initialLayout.nodes },
     ...(initialLayout.pos ? { pos: { ...initialLayout.pos } } : {}),
     size: { ...(initialLayout.size ?? {}), [nodeId]: size },
+    ...(initialLayout.clusters ? { clusters: { ...initialLayout.clusters } } : {}),
     ...(initialLayout.edges ? { edges: { ...initialLayout.edges } } : {}),
   };
   const dcx = center[0] - startBox.cx;
@@ -423,6 +425,20 @@ function buildResizedLayout(
     nextLayout.nodes[nodeId] = [Math.round(prev[0] + dcx), Math.round(prev[1] + dcy)];
   }
   return nextLayout;
+}
+
+function buildResizedSubgraphLayout(
+  initialLayout: ReturnType<typeof parseMermaidLayout>,
+  subgraphId: string,
+  rect: [number, number, number, number],
+): ReturnType<typeof parseMermaidLayout> {
+  return {
+    nodes: { ...initialLayout.nodes },
+    ...(initialLayout.pos ? { pos: { ...initialLayout.pos } } : {}),
+    ...(initialLayout.size ? { size: { ...initialLayout.size } } : {}),
+    clusters: { ...(initialLayout.clusters ?? {}), [subgraphId]: rect },
+    ...(initialLayout.edges ? { edges: { ...initialLayout.edges } } : {}),
+  };
 }
 
 function outerPortPoint(box: SvgRect, side: EdgePortSide, offset = PORT_DOT_OFFSET): SvgPoint {
@@ -1093,6 +1109,7 @@ interface ShapePromptState {
 type ContextMenuState =
   | { kind: "node"; nodeId: string; xPct: number; yPct: number }
   | { kind: "edge"; edgeIndex: number; xPct: number; yPct: number }
+  | { kind: "subgraph"; subgraphId: string; xPct: number; yPct: number }
   | { kind: "canvas"; svgPt: SvgPoint; xPct: number; yPct: number };
 
 interface CopiedFlowchartClipboard {
@@ -1138,6 +1155,18 @@ type DragSession =
       moved: boolean;
       lastSize: [number, number];
       lastCenter: [number, number];
+      lastBox: SvgRect;
+    }
+  | {
+      kind: "resizeSubgraph";
+      subgraphId: string;
+      handle: ResizeHandle;
+      startSvg: SvgPoint;
+      startBox: SvgRect;
+      initialLayout: ReturnType<typeof parseMermaidLayout>;
+      baseGeometry: SvgDiagramGeometry;
+      moved: boolean;
+      lastRect: [number, number, number, number];
       lastBox: SvgRect;
     }
   | {
@@ -1316,6 +1345,7 @@ function pinCurrentNodePositions(
     nodes: {},
     pos,
     ...(layout.size ? { size: layout.size } : {}),
+    ...(layout.clusters ? { clusters: layout.clusters } : {}),
     ...(layout.edges ? { edges: layout.edges } : {}),
   });
 }
@@ -1356,7 +1386,9 @@ export function MermaidVisualEditor({
 
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [selectedEdgeIndex, setSelectedEdgeIndex] = useState<number | null>(null);
+  const [selectedSubgraphId, setSelectedSubgraphId] = useState<string | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoveredSubgraphId, setHoveredSubgraphId] = useState<string | null>(null);
   const [hoveredPort, setHoveredPort] = useState<{ nodeId: string; side: EdgePortSide } | null>(null);
   const [hoveredSubgraphDrop, setHoveredSubgraphDrop] = useState<string | null>(null);
   const [inlineLabel, setInlineLabel] = useState<InlineLabelTarget | null>(null);
@@ -1378,11 +1410,14 @@ export function MermaidVisualEditor({
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [sizeMatchGuides, setSizeMatchGuides] = useState<SizeMatchGuide[]>([]);
   const [resizePreview, setResizePreview] = useState<{
-    nodeId: string;
+    kind: "node" | "subgraph";
+    id: string;
     box: SvgRect;
     size: [number, number];
   } | null>(null);
-  const [activeDragKind, setActiveDragKind] = useState<"moveNodes" | "bendEdge" | "resizeNode" | null>(null);
+  const [activeDragKind, setActiveDragKind] = useState<
+    "moveNodes" | "bendEdge" | "resizeNode" | "resizeSubgraph" | null
+  >(null);
   const [connectPreview, setConnectPreview] = useState<{ from: SvgPoint; to: SvgPoint } | null>(null);
   const [duplicateGhosts, setDuplicateGhosts] = useState<Array<{ id: string; box: SvgRect }>>([]);
   const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
@@ -1484,6 +1519,11 @@ export function MermaidVisualEditor({
     if (!flowchart || selectedEdgeIndex === null) return null;
     return selectedEdgeIndex < flowchart.edges.length ? selectedEdgeIndex : null;
   }, [flowchart, selectedEdgeIndex]);
+
+  const activeSelectedSubgraphId = useMemo(() => {
+    if (!flowchart || !selectedSubgraphId) return null;
+    return flowchart.subgraphs.some((sg) => sg.id === selectedSubgraphId) ? selectedSubgraphId : null;
+  }, [flowchart, selectedSubgraphId]);
 
   const syncRichSelectionState = useCallback(() => {
     const richEl = richInputRef.current;
@@ -1772,10 +1812,12 @@ export function MermaidVisualEditor({
       setContextMenu(null);
       setHoveredPort(null);
       setHoveredNodeId(null);
+      setHoveredSubgraphId(null);
       setConnectPreview(null);
       setSnapTarget(null);
       setSelectedNodeIds([]);
       setSelectedEdgeIndex(null);
+      setSelectedSubgraphId(null);
       setInlineEditing(false);
     };
 
@@ -1910,6 +1952,26 @@ export function MermaidVisualEditor({
     [commitSource, getActiveSvg, source],
   );
 
+  const handleResetSubgraphSize = useCallback(
+    (subgraphId: string) => {
+      const layout = parseMermaidLayout(source);
+      if (!layout.clusters?.[subgraphId]) return;
+      const nextClusters = { ...layout.clusters };
+      delete nextClusters[subgraphId];
+      const nextSource = writeMermaidLayout(source, {
+        ...layout,
+        ...(Object.keys(nextClusters).length > 0 ? { clusters: nextClusters } : { clusters: undefined }),
+      });
+      const svg = getActiveSvg();
+      if (svg) {
+        applyMermaidLayoutToSvg(svg, nextSource);
+        setGeometry(extractSvgGeometry(svg, nextSource));
+      }
+      commitSource(nextSource);
+    },
+    [commitSource, getActiveSvg, source],
+  );
+
   const handleNudgeSelectedNodes = useCallback(
     (dx: number, dy: number) => {
       if (kind.mode !== "flowchart" || activeSelectedNodeIds.length === 0) return;
@@ -1918,6 +1980,7 @@ export function MermaidVisualEditor({
         nodes: { ...layout.nodes },
         ...(layout.pos ? { pos: { ...layout.pos } } : {}),
         ...(layout.size ? { size: { ...layout.size } } : {}),
+        ...(layout.clusters ? { clusters: { ...layout.clusters } } : {}),
         ...(layout.edges ? { edges: { ...layout.edges } } : {}),
       };
       for (const id of activeSelectedNodeIds) {
@@ -2230,9 +2293,10 @@ export function MermaidVisualEditor({
           setContextMenu(null);
         } else if (inlineLabel) {
           cancelInlineLabel();
-        } else if (selectedNodeIds.length > 0 || selectedEdgeIndex !== null) {
+        } else if (selectedNodeIds.length > 0 || selectedEdgeIndex !== null || selectedSubgraphId !== null) {
           setSelectedNodeIds([]);
           setSelectedEdgeIndex(null);
+          setSelectedSubgraphId(null);
         } else if (expanded) {
           setExpanded(false);
           expandedCloseFocusRef.current?.focus();
@@ -2308,6 +2372,7 @@ export function MermaidVisualEditor({
       selectedEdgeIndex,
       selectedItemId,
       selectedNodeIds.length,
+      selectedSubgraphId,
       shapePrompt,
       spawnConnectedNodeAt,
     ],
@@ -2336,15 +2401,23 @@ export function MermaidVisualEditor({
         const target = e.target as Element;
         const nodeId = target.getAttribute("data-hit-node");
         const edgeAttr = target.getAttribute("data-hit-edge");
+        const sgId = target.getAttribute("data-hit-subgraph");
         if (nodeId) {
           setSelectedNodeIds([nodeId]);
           setSelectedEdgeIndex(null);
+          setSelectedSubgraphId(null);
         } else if (edgeAttr !== null && !Number.isNaN(Number.parseInt(edgeAttr, 10))) {
           setSelectedEdgeIndex(Number.parseInt(edgeAttr, 10));
           setSelectedNodeIds([]);
+          setSelectedSubgraphId(null);
+        } else if (sgId) {
+          setSelectedSubgraphId(sgId);
+          setSelectedNodeIds([]);
+          setSelectedEdgeIndex(null);
         } else {
           setSelectedNodeIds([]);
           setSelectedEdgeIndex(null);
+          setSelectedSubgraphId(null);
         }
         return;
       }
@@ -2366,7 +2439,7 @@ export function MermaidVisualEditor({
       const target = e.target as Element;
       const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, geometry.viewBox);
 
-      // 0. Lucidchart 8-handle node resize (defer capture until >= 2px move so double-click resets size)
+      // 0a. Lucidchart 8-handle node resize (capture on handle target itself so outward drags past SVG edge work AND dblclick still targets the handle)
       const resizeNodeId = target.getAttribute("data-resize-node");
       const resizeHandleAttr = target.getAttribute("data-resize-handle");
       if (resizeNodeId && isResizeHandle(resizeHandleAttr)) {
@@ -2374,8 +2447,10 @@ export function MermaidVisualEditor({
         if (nodeGeom) {
           e.preventDefault();
           e.stopPropagation();
+          target.setPointerCapture?.(e.pointerId);
           setSelectedNodeIds([resizeNodeId]);
           setSelectedEdgeIndex(null);
+          setSelectedSubgraphId(null);
           dragRef.current = {
             kind: "resizeNode",
             nodeId: resizeNodeId,
@@ -2388,6 +2463,38 @@ export function MermaidVisualEditor({
             lastSize: [Math.round(nodeGeom.box.width), Math.round(nodeGeom.box.height)],
             lastCenter: [Math.round(nodeGeom.box.cx), Math.round(nodeGeom.box.cy)],
             lastBox: nodeGeom.box,
+          };
+          return;
+        }
+      }
+
+      // 0b. Lucidchart 8-handle subgraph outer-box resize (capture on handle target so drags outside SVG viewBox work seamlessly)
+      const resizeSubgraphId = target.getAttribute("data-resize-subgraph");
+      if (resizeSubgraphId && isResizeHandle(resizeHandleAttr)) {
+        const sgGeom = geometry.subgraphs.find((sg) => sg.id === resizeSubgraphId);
+        if (sgGeom) {
+          e.preventDefault();
+          e.stopPropagation();
+          target.setPointerCapture?.(e.pointerId);
+          setSelectedSubgraphId(resizeSubgraphId);
+          setSelectedNodeIds([]);
+          setSelectedEdgeIndex(null);
+          dragRef.current = {
+            kind: "resizeSubgraph",
+            subgraphId: resizeSubgraphId,
+            handle: resizeHandleAttr,
+            startSvg: pt,
+            startBox: sgGeom.box,
+            initialLayout: parseMermaidLayout(source),
+            baseGeometry: geometry,
+            moved: false,
+            lastRect: [
+              Math.round(sgGeom.box.x),
+              Math.round(sgGeom.box.y),
+              Math.round(sgGeom.box.width),
+              Math.round(sgGeom.box.height),
+            ],
+            lastBox: sgGeom.box,
           };
           return;
         }
@@ -2480,6 +2587,7 @@ export function MermaidVisualEditor({
         }
         setSelectedNodeIds(nextSelection);
         setSelectedEdgeIndex(null);
+        setSelectedSubgraphId(null);
         dragRef.current = {
           kind: "moveNodes",
           nodeIds: nextSelection.length > 0 ? nextSelection : [nodeId],
@@ -2503,13 +2611,26 @@ export function MermaidVisualEditor({
           e.stopPropagation();
           setSelectedEdgeIndex(edgeIndex);
           setSelectedNodeIds([]);
+          setSelectedSubgraphId(null);
           return;
         }
       }
 
-      // 6. Empty background -> clear selection & start marquee selection
+      // 6. Subgraph border / header click -> select subgraph outer box to show its 8 resize handles
+      const hitSubgraphId = target.getAttribute("data-hit-subgraph");
+      if (hitSubgraphId) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedSubgraphId(hitSubgraphId);
+        setSelectedNodeIds([]);
+        setSelectedEdgeIndex(null);
+        return;
+      }
+
+      // 7. Empty background -> clear selection & start marquee selection
       setSelectedNodeIds([]);
       setSelectedEdgeIndex(null);
+      setSelectedSubgraphId(null);
       dragRef.current = { kind: "marquee", startSvg: pt, currentSvg: pt, captured: false };
     },
     [geometry, getActiveSvg, isVisualActive, kind.mode, pan.x, pan.y, panMode, selectedNodeIds, source, spacePanning],
@@ -2531,8 +2652,43 @@ export function MermaidVisualEditor({
       }
 
       const activeViewBox =
-        drag.kind === "moveNodes" || drag.kind === "resizeNode" ? drag.baseGeometry.viewBox : geometry.viewBox;
+        drag.kind === "moveNodes" || drag.kind === "resizeNode" || drag.kind === "resizeSubgraph"
+          ? drag.baseGeometry.viewBox
+          : geometry.viewBox;
       const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, activeViewBox);
+
+      if (drag.kind === "resizeSubgraph") {
+        const rawDx = pt.x - drag.startSvg.x;
+        const rawDy = pt.y - drag.startSvg.y;
+        if (!drag.moved && Math.hypot(rawDx, rawDy) < 2) return;
+        if (!drag.moved) {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setActiveDragKind("resizeSubgraph");
+        }
+        drag.moved = true;
+        const res = computeSubgraphResize(
+          drag.subgraphId,
+          drag.handle,
+          drag.startBox,
+          rawDx,
+          rawDy,
+          drag.baseGeometry,
+          {
+            lockAspect: e.shiftKey,
+            fromCenter: e.altKey,
+          },
+        );
+        drag.lastRect = res.rect;
+        drag.lastBox = res.box;
+        setSnapGuides((prev) => (snapGuidesEqual(prev, res.guides) ? prev : res.guides));
+        setSizeMatchGuides((prev) => (sizeMatchesEqual(prev, res.sizeMatches) ? prev : res.sizeMatches));
+        setResizePreview({ kind: "subgraph", id: drag.subgraphId, box: res.box, size: res.size });
+        if (svg) {
+          const previewLayout = buildResizedSubgraphLayout(drag.initialLayout, drag.subgraphId, res.rect);
+          applyMermaidLayoutToSvg(svg, source, previewLayout, { preserveViewBox: true });
+        }
+        return;
+      }
 
       if (drag.kind === "resizeNode") {
         const rawDx = pt.x - drag.startSvg.x;
@@ -2552,7 +2708,7 @@ export function MermaidVisualEditor({
         drag.lastBox = res.box;
         setSnapGuides((prev) => (snapGuidesEqual(prev, res.guides) ? prev : res.guides));
         setSizeMatchGuides((prev) => (sizeMatchesEqual(prev, res.sizeMatches) ? prev : res.sizeMatches));
-        setResizePreview({ nodeId: drag.nodeId, box: res.box, size: res.size });
+        setResizePreview({ kind: "node", id: drag.nodeId, box: res.box, size: res.size });
         if (svg) {
           const previewLayout = buildResizedLayout(
             drag.initialLayout,
@@ -2610,6 +2766,7 @@ export function MermaidVisualEditor({
             nodes: { ...drag.initialLayout.nodes },
             ...(drag.initialLayout.pos ? { pos: { ...drag.initialLayout.pos } } : {}),
             ...(drag.initialLayout.size ? { size: { ...drag.initialLayout.size } } : {}),
+            ...(drag.initialLayout.clusters ? { clusters: { ...drag.initialLayout.clusters } } : {}),
             ...(drag.initialLayout.edges ? { edges: { ...drag.initialLayout.edges } } : {}),
           };
           for (const id of drag.nodeIds) {
@@ -2685,6 +2842,7 @@ export function MermaidVisualEditor({
             nodes: { ...drag.initialLayout.nodes },
             ...(drag.initialLayout.pos ? { pos: { ...drag.initialLayout.pos } } : {}),
             ...(drag.initialLayout.size ? { size: { ...drag.initialLayout.size } } : {}),
+            ...(drag.initialLayout.clusters ? { clusters: { ...drag.initialLayout.clusters } } : {}),
             edges: {
               ...(drag.initialLayout.edges ?? {}),
               [String(drag.edgeIndex)]: {
@@ -2739,8 +2897,22 @@ export function MermaidVisualEditor({
       if (!drag || !geometry) return;
 
       const activeViewBox =
-        drag.kind === "moveNodes" || drag.kind === "resizeNode" ? drag.baseGeometry.viewBox : geometry.viewBox;
+        drag.kind === "moveNodes" || drag.kind === "resizeNode" || drag.kind === "resizeSubgraph"
+          ? drag.baseGeometry.viewBox
+          : geometry.viewBox;
       const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, activeViewBox);
+
+      if (drag.kind === "resizeSubgraph" && drag.moved) {
+        const nextLayout = buildResizedSubgraphLayout(drag.initialLayout, drag.subgraphId, drag.lastRect);
+        const nextSource = writeMermaidLayout(source, nextLayout);
+        const svg = getActiveSvg();
+        if (svg) {
+          applyMermaidLayoutToSvg(svg, nextSource);
+          setGeometry(extractSvgGeometry(svg, nextSource));
+        }
+        commitSource(nextSource);
+        return;
+      }
 
       if (drag.kind === "resizeNode" && drag.moved) {
         const nextLayout = buildResizedLayout(
@@ -2792,6 +2964,7 @@ export function MermaidVisualEditor({
           nodes: { ...drag.initialLayout.nodes },
           ...(drag.initialLayout.pos ? { pos: { ...drag.initialLayout.pos } } : {}),
           ...(drag.initialLayout.size ? { size: { ...drag.initialLayout.size } } : {}),
+          ...(drag.initialLayout.clusters ? { clusters: { ...drag.initialLayout.clusters } } : {}),
           ...(drag.initialLayout.edges ? { edges: { ...drag.initialLayout.edges } } : {}),
         };
         for (const id of drag.nodeIds) {
@@ -2929,6 +3102,7 @@ export function MermaidVisualEditor({
           nodes: { ...drag.initialLayout.nodes },
           ...(drag.initialLayout.pos ? { pos: { ...drag.initialLayout.pos } } : {}),
           ...(drag.initialLayout.size ? { size: { ...drag.initialLayout.size } } : {}),
+          ...(drag.initialLayout.clusters ? { clusters: { ...drag.initialLayout.clusters } } : {}),
           edges: {
             ...(drag.initialLayout.edges ?? {}),
             [String(drag.edgeIndex)]: {
@@ -2981,6 +3155,7 @@ export function MermaidVisualEditor({
         if (!selectedNodeIds.includes(nodeId)) {
           setSelectedNodeIds([nodeId]);
           setSelectedEdgeIndex(null);
+          setSelectedSubgraphId(null);
         }
         setContextMenu({ kind: "node", nodeId, xPct, yPct });
         return;
@@ -2994,9 +3169,21 @@ export function MermaidVisualEditor({
           e.stopPropagation();
           setSelectedEdgeIndex(edgeIndex);
           setSelectedNodeIds([]);
+          setSelectedSubgraphId(null);
           setContextMenu({ kind: "edge", edgeIndex, xPct, yPct });
           return;
         }
+      }
+
+      const sgId = target.getAttribute("data-hit-subgraph") ?? target.getAttribute("data-resize-subgraph");
+      if (sgId) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedSubgraphId(sgId);
+        setSelectedNodeIds([]);
+        setSelectedEdgeIndex(null);
+        setContextMenu({ kind: "subgraph", subgraphId: sgId, xPct, yPct });
+        return;
       }
 
       // Right-click empty canvas -> canvas actions menu (Add node, Paste, Select all, Reset to Auto)
@@ -3017,6 +3204,13 @@ export function MermaidVisualEditor({
         e.preventDefault();
         e.stopPropagation();
         handleResetNodeSize(resizeNodeId);
+        return;
+      }
+      const resizeSubgraphId = target.getAttribute("data-resize-subgraph");
+      if (resizeSubgraphId) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleResetSubgraphSize(resizeSubgraphId);
         return;
       }
       const nodeId = target.getAttribute("data-hit-node");
@@ -3056,6 +3250,7 @@ export function MermaidVisualEditor({
       geometry,
       handleAddNode,
       handleResetNodeSize,
+      handleResetSubgraphSize,
       isVisualActive,
       kind.mode,
       openInlineLabelForEdge,
@@ -4410,6 +4605,7 @@ export function MermaidVisualEditor({
           }
           setSelectedNodeIds([]);
           setSelectedEdgeIndex(null);
+          setSelectedSubgraphId(null);
         }}
         onClick={() => {
           if (editable && !inlineEditing && !expanded) {
@@ -4446,6 +4642,7 @@ export function MermaidVisualEditor({
                 onPointerUp={handleOverlayPointerUp}
                 onPointerLeave={() => {
                   setHoveredNodeId(null);
+                  setHoveredSubgraphId(null);
                   setHoveredPort(null);
                 }}
                 onDoubleClick={handleOverlayDoubleClick}
@@ -4465,20 +4662,60 @@ export function MermaidVisualEditor({
                   </marker>
                 </defs>
 
-                {/* Subgraph drop highlights & title double-click targets */}
-                {geometry.subgraphs.map((sg) => (
-                  <g key={sg.id}>
-                    <rect
-                      x={sg.box.x}
-                      y={sg.box.y}
-                      width={sg.box.width}
-                      height={sg.box.height}
-                      rx={6}
-                      data-hit-subgraph={sg.id}
-                      className={hoveredSubgraphDrop === sg.id ? styles.subgraphDropTarget : styles.subgraphHit}
-                    />
-                  </g>
-                ))}
+                {/* Subgraph drop highlights, border/header selection hit targets & double-click rename */}
+                {geometry.subgraphs.map((sg) => {
+                  const isSelectedSg = activeSelectedSubgraphId === sg.id;
+                  const isHoveredSg = hoveredSubgraphId === sg.id;
+                  const isResizingThisSg = resizePreview?.kind === "subgraph" && resizePreview.id === sg.id;
+                  const titleStripH = Math.min(28, Math.max(18, sg.box.height * 0.25));
+                  return (
+                    <g
+                      key={sg.id}
+                      data-overlay-subgraph={sg.id}
+                      onPointerEnter={() => {
+                        if (!activeDragKind) setHoveredSubgraphId(sg.id);
+                      }}
+                      onPointerLeave={() => setHoveredSubgraphId((prev) => (prev === sg.id ? null : prev))}
+                    >
+                      {!isResizingThisSg && (
+                        <>
+                          <rect
+                            x={sg.box.x}
+                            y={sg.box.y}
+                            width={sg.box.width}
+                            height={sg.box.height}
+                            rx={isSelectedSg ? 1 : 4}
+                            className={clsx(
+                              hoveredSubgraphDrop === sg.id ? styles.subgraphDropTarget : styles.subgraphOutline,
+                              hoveredSubgraphDrop !== sg.id &&
+                                isHoveredSg &&
+                                !isSelectedSg &&
+                                styles.subgraphOutlineHover,
+                              hoveredSubgraphDrop !== sg.id && isSelectedSg && styles.subgraphOutlineSelected,
+                            )}
+                          />
+                          <rect
+                            x={sg.box.x}
+                            y={sg.box.y}
+                            width={sg.box.width}
+                            height={sg.box.height}
+                            rx={4}
+                            data-hit-subgraph={sg.id}
+                            className={styles.subgraphHit}
+                          />
+                          <rect
+                            x={sg.box.x}
+                            y={sg.box.y}
+                            width={sg.box.width}
+                            height={titleStripH}
+                            data-hit-subgraph={sg.id}
+                            className={styles.subgraphTitleHit}
+                          />
+                        </>
+                      )}
+                    </g>
+                  );
+                })}
 
                 {/* Edge hit targets */}
                 {geometry.edges.map((edge) => (
@@ -4521,12 +4758,13 @@ export function MermaidVisualEditor({
                 {geometry.nodes.map((node) => {
                   const isSelected = activeSelectedNodeIds.includes(node.id);
                   const isSnapTarget = snapTarget?.nodeId === node.id;
-                  const isResizingThis = resizePreview?.nodeId === node.id;
+                  const isResizingThis = resizePreview?.kind === "node" && resizePreview.id === node.id;
                   const showResizeHandles =
                     activeDragKind === null && !inlineLabel && isSelected && activeSelectedNodeIds.length === 1;
                   const showPorts =
                     activeDragKind !== "moveNodes" &&
                     activeDragKind !== "resizeNode" &&
+                    activeDragKind !== "resizeSubgraph" &&
                     (isSelected || hoveredNodeId === node.id || isSnapTarget);
                   const portOffset = showResizeHandles ? SELECTED_PORT_DOT_OFFSET : PORT_DOT_OFFSET;
                   const ports: Array<{ side: EdgePortSide; x: number; y: number }> = (
@@ -4692,6 +4930,43 @@ export function MermaidVisualEditor({
                     className={styles.quickAddGhostNode}
                   />
                 ))}
+
+                {/* Selected subgraph Lucidchart 8 resize handles rendered above nodes & edges */}
+                {activeSelectedSubgraphId &&
+                  activeDragKind === null &&
+                  !inlineLabel &&
+                  (() => {
+                    const sg = geometry.subgraphs.find((s) => s.id === activeSelectedSubgraphId);
+                    if (!sg) return null;
+                    return (
+                      <g data-overlay-subgraph-handles={sg.id}>
+                        {visibleResizeHandlesForBox(sg.box).map((handle) => {
+                          const hp = resizeHandlePoint(sg.box, handle);
+                          return (
+                            <g key={handle} className={styles.resizeGroup}>
+                              <rect
+                                x={hp.x - 3.5}
+                                y={hp.y - 3.5}
+                                width={7}
+                                height={7}
+                                rx={1}
+                                className={styles.resizeHandle}
+                              />
+                              <rect
+                                x={hp.x - 6}
+                                y={hp.y - 6}
+                                width={12}
+                                height={12}
+                                className={clsx(styles.resizeHitArea, styles[`resize_${handle}`])}
+                                data-resize-subgraph={sg.id}
+                                data-resize-handle={handle}
+                              />
+                            </g>
+                          );
+                        })}
+                      </g>
+                    );
+                  })()}
 
                 {/* Live resize outline + Lucidchart equal-size brackets + W × H pill */}
                 {resizePreview && (
@@ -4986,6 +5261,37 @@ export function MermaidVisualEditor({
                       <Icon name="trash" size={12} />
                       <span>{tx("Delete")}</span>
                     </button>
+                  </>
+                ) : contextMenu.kind === "subgraph" ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={styles.contextMenuItem}
+                      onClick={() => {
+                        const sgId = contextMenu.subgraphId;
+                        setContextMenu(null);
+                        openInlineLabelForSubgraph(sgId);
+                      }}
+                    >
+                      <Icon name="edit" size={12} />
+                      <span>{tx("Edit label")}</span>
+                    </button>
+                    {Boolean(parseMermaidLayout(source).clusters?.[contextMenu.subgraphId]) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={styles.contextMenuItem}
+                        onClick={() => {
+                          const sgId = contextMenu.subgraphId;
+                          setContextMenu(null);
+                          handleResetSubgraphSize(sgId);
+                        }}
+                      >
+                        <Icon name="refresh" size={12} />
+                        <span>{tx("Reset size")}</span>
+                      </button>
+                    )}
                   </>
                 ) : (
                   <>

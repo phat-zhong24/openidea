@@ -990,3 +990,90 @@ test("resizes Mermaid flowchart boxes with Lucidchart 8 handles without stretchi
   await overlay.locator('[data-resize-node="A"][data-resize-handle="se"]').dblclick();
   await expect.poll(() => readMarkdownDoc(page)).not.toContain('"size"');
 });
+
+test("resizes Mermaid subgraph outer boxes with 8 Lucidchart handles, persists across Preview Only, and resets on handle double-click", async ({
+  workbench: page,
+}) => {
+  const doc = [
+    "# Resizable Subgraphs",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    '  subgraph TOP["1. Top Pipeline"]',
+    "    T1[Cache] --> T2[Consumer]",
+    "  end",
+    '  subgraph BOT["2. Bottom Pipeline"]',
+    "    B1[Shared RAM] --> B2[Reader]",
+    "  end",
+    "```",
+    "",
+  ].join("\n");
+
+  await openMarkdownDoc(page, doc);
+  await page.getByRole("button", { name: "Live Preview", exact: true }).click();
+
+  const visual = page.locator("[data-mermaid-visual-editor]").first();
+  await expect(visual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+  await visual.hover();
+  await visual.getByRole("button", { name: "Edit", exact: true }).click();
+
+  const overlay = visual.locator("[data-mermaid-overlay]");
+  await expect(overlay).toBeVisible();
+
+  const beforeCluster = await visual.locator("[data-md-mermaid-preview] svg").evaluate((svg) => {
+    const g = svg.querySelector<SVGGElement>("g.cluster#BOT") ?? svg.querySelectorAll<SVGGElement>("g.cluster")[1]!;
+    const rect = g.querySelector<SVGRectElement>("rect")!;
+    return {
+      width: Number.parseFloat(rect.getAttribute("width") ?? "0"),
+      height: Number.parseFloat(rect.getAttribute("height") ?? "0"),
+    };
+  });
+
+  // Click BOT subgraph top header hit strip -> selects subgraph and reveals all 8 resize handles
+  const botTitleHit = overlay.locator('[data-hit-subgraph="BOT"]').last();
+  await botTitleHit.click();
+  await expect(overlay.locator('[data-resize-subgraph="BOT"]')).toHaveCount(8);
+
+  // Drag SE corner handle (+90, +50) -> persists clusters.BOT in %% openidea-layout:
+  const seBox = (await overlay.locator('[data-resize-subgraph="BOT"][data-resize-handle="se"]').boundingBox())!;
+  await page.mouse.move(seBox.x + seBox.width / 2, seBox.y + seBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(seBox.x + seBox.width / 2 + 90, seBox.y + seBox.height / 2 + 50, { steps: 6 });
+  await expect(overlay.locator("[data-mermaid-resize-preview]")).toBeVisible();
+  await page.mouse.up();
+
+  await expect.poll(() => readMarkdownDoc(page)).toContain('"clusters":{"BOT":[');
+
+  const afterCluster = await visual.locator("[data-md-mermaid-preview] svg").evaluate((svg) => {
+    const g = svg.querySelector<SVGGElement>('g.cluster[data-openidea-cluster-id="BOT"]')!;
+    const rect = g.querySelector<SVGRectElement>("rect")!;
+    return {
+      width: Number.parseFloat(rect.getAttribute("width") ?? "0"),
+      height: Number.parseFloat(rect.getAttribute("height") ?? "0"),
+    };
+  });
+  expect(afterCluster.width).toBeGreaterThan(beforeCluster.width + 40);
+  expect(afterCluster.height).toBeGreaterThan(beforeCluster.height + 20);
+
+  // Switch to Preview Only -> resized subgraph outer box persists in read-only preview
+  await page.getByRole("button", { name: "Preview Only", exact: true }).click();
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const host = document.querySelector(".mermaid-drawing");
+        const svg = host?.shadowRoot?.querySelector("svg");
+        const g = svg?.querySelector<SVGGElement>('g.cluster[data-openidea-cluster-id="BOT"]');
+        return Number.parseFloat(g?.querySelector<SVGRectElement>("rect")?.getAttribute("width") ?? "0");
+      }),
+    )
+    .toBeCloseTo(afterCluster.width, 0);
+
+  // Back to Live Preview -> double-click a subgraph handle to reset outer box size
+  await page.getByRole("button", { name: "Live Preview", exact: true }).click();
+  await expect(visual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+  await visual.hover();
+  await visual.getByRole("button", { name: "Edit", exact: true }).click();
+  await overlay.locator('[data-hit-subgraph="BOT"]').last().click();
+  await overlay.locator('[data-resize-subgraph="BOT"][data-resize-handle="se"]').dblclick();
+  await expect.poll(() => readMarkdownDoc(page)).not.toContain('"clusters"');
+});

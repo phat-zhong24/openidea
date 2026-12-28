@@ -8,6 +8,7 @@ import {
   computeNodeResize,
   computeQuickAddPreview,
   computeSnapGuides,
+  computeSubgraphResize,
   extractSvgGeometry,
   extractSvgNodeId,
   nearestPortSide,
@@ -570,5 +571,69 @@ describe("mermaid.ts integration with %% openidea-layout:", () => {
     const matched = computeNodeResize("A", "e", wideStart, boxB.width - 130 + 2, 0, geom, { snap: true });
     expect(matched.size[0]).toBe(Math.round(boxB.width));
     expect(matched.sizeMatches.some((m) => m.axis === "w")).toBe(true);
+  });
+
+  it("resizes subgraph outer boxes with centered labels, auto-frames protruding resized members, snaps to sibling subgraphs, and reverses on reset", () => {
+    const svg = parseSvgEl(
+      [
+        `<svg viewBox="0 0 600 320" width="600" height="320">`,
+        `  <g class="clusters">`,
+        `    <g class="cluster" id="FFI" data-id="FFI">`,
+        `      <rect x="20" y="10" width="520" height="120" rx="0" />`,
+        `      <g class="cluster-label" transform="translate(180, 16)"><foreignObject width="200" height="20"><div>Top Group</div></foreignObject></g>`,
+        `    </g>`,
+        `    <g class="cluster" id="SEQLOCK" data-id="SEQLOCK">`,
+        `      <rect x="40" y="160" width="460" height="130" rx="0" />`,
+        `      <g class="cluster-label" transform="translate(170, 166)"><foreignObject width="200" height="20"><div>Bottom Group</div></foreignObject></g>`,
+        `    </g>`,
+        `  </g>`,
+        `  <g class="nodes">`,
+        `    <g class="node" id="flowchart-SHM-0" data-id="SHM" transform="translate(120, 230)">`,
+        `      <rect x="-60" y="-25" width="120" height="50" />`,
+        `      <g class="label" transform="translate(-50, -10)"><foreignObject width="100" height="20"><div>SHM</div></foreignObject></g>`,
+        `    </g>`,
+        `  </g>`,
+        `</svg>`,
+      ].join(""),
+    );
+    const source = [
+      "flowchart LR",
+      '  subgraph FFI["Top Group"]',
+      "  end",
+      '  subgraph SEQLOCK["Bottom Group"]',
+      "    SHM[SHM]",
+      "  end",
+    ].join("\n");
+
+    // 1. Widening SHM past SEQLOCK's left edge automatically expands unresized SEQLOCK to enclose SHM cleanly
+    applyMermaidLayoutToSvg(svg, source, { nodes: {}, size: { SHM: [240, 80] } });
+    const seqlockRect = svg.querySelector<SVGRectElement>("#SEQLOCK > rect")!;
+    expect(Number(seqlockRect.getAttribute("x"))).toBeLessThanOrEqual(-20);
+
+    // 2. Explicit custom cluster bounds apply directly and re-center the cluster-label at its exact top margin (+6)
+    applyMermaidLayoutToSvg(svg, source, {
+      nodes: {},
+      clusters: { SEQLOCK: [20, 150, 520, 160] },
+    });
+    expect(Number(seqlockRect.getAttribute("x"))).toBe(20);
+    expect(Number(seqlockRect.getAttribute("y"))).toBe(150);
+    expect(Number(seqlockRect.getAttribute("width"))).toBe(520);
+    expect(Number(seqlockRect.getAttribute("height"))).toBe(160);
+    const seqlockLabel = svg.querySelector<SVGGElement>("#SEQLOCK > g.cluster-label")!;
+    // Original center=270, origLx=170 -> offset=-100; new center=280 -> nextLx=180, nextLy=150+6=156
+    expect(seqlockLabel.getAttribute("transform")).toBe("translate(180, 156)");
+
+    // 3. computeSubgraphResize snaps SEQLOCK's left edge flush with FFI's left edge (x=20)
+    applyMermaidLayoutToSvg(svg, source, { nodes: {} });
+    const geom = extractSvgGeometry(svg, source);
+    const seqBox = geom.subgraphs.find((s) => s.id === "SEQLOCK")!.box;
+    const snappedLeft = computeSubgraphResize("SEQLOCK", "w", seqBox, -18, 0, geom, { snap: true });
+    expect(snappedLeft.rect[0]).toBe(20);
+    expect(snappedLeft.guides.some((g) => g.axis === "x" && g.pos === 20)).toBe(true);
+
+    // 4. Clearing clusters restores original rect & label transform cleanly
+    expect(Number(seqlockRect.getAttribute("x"))).toBe(40);
+    expect(Number(seqlockRect.getAttribute("width"))).toBe(460);
+    expect(seqlockLabel.getAttribute("transform")).toBe("translate(170, 166)");
   });
 });

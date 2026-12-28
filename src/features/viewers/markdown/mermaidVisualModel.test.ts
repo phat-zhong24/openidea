@@ -656,4 +656,19 @@ describe("connector rewiring, reversing, and rich edge layout metadata", () => {
     const afterDel = deleteFlowchartNodes(sized, ["C"]);
     expect(parseMermaidLayout(afterDel).size).toEqual({ A: [180, 72] });
   });
+
+  it("round-trips custom subgraph cluster bounds in openidea-layout and drops them on direction change", () => {
+    const base = 'flowchart LR\n  subgraph sg1 ["Group 1"]\n    A[API] --> B[DB]\n  end';
+    const withCluster = writeMermaidLayout(base, {
+      nodes: {},
+      pos: { A: [80, 60], B: [240, 60] },
+      clusters: { sg1: [10, 12, 420, 180] },
+    });
+    expect(hasMermaidLayout(withCluster)).toBe(true);
+    expect(parseMermaidLayout(withCluster).clusters).toEqual({ sg1: [10, 12, 420, 180] });
+
+    // Direction change drops clusters along with pos so Dagre re-orients cleanly
+    const reoriented = setFlowchartDirection(withCluster, "TD");
+    expect(parseMermaidLayout(reoriented).clusters).toBeUndefined();
+  });
 });

@@ -242,6 +242,8 @@ export interface MermaidLayoutData {
   pos?: Record<string, [number, number]>;
   /** Custom node dimensions `[width, height]` in SVG user units. */
   size?: Record<string, [number, number]>;
+  /** Custom subgraph outer-box bounds `[x, y, width, height]` in SVG root coordinates. */
+  clusters?: Record<string, [number, number, number, number]>;
   edges?: Record<string, MermaidEdgeLayoutEntry>;
 }
 
@@ -915,6 +917,15 @@ function normalizeSize(raw: unknown): [number, number] | null {
   return pt;
 }
 
+function normalizeRectTuple(raw: unknown): [number, number, number, number] | null {
+  if (!Array.isArray(raw) || raw.length !== 4) return null;
+  const nums = raw.map(Number);
+  if (!nums.every(Number.isFinite)) return null;
+  const [x, y, w, h] = nums as [number, number, number, number];
+  if (w < 48 || h < 36) return null;
+  return [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
+}
+
 export function parseMermaidLayout(source: string): MermaidLayoutData {
   const lines = source.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -926,6 +937,7 @@ export function parseMermaidLayout(source: string): MermaidLayoutData {
         nodes?: Record<string, unknown>;
         pos?: Record<string, unknown>;
         size?: Record<string, unknown>;
+        clusters?: Record<string, unknown>;
         edges?: Record<string, unknown>;
       };
       const nodes: Record<string, [number, number]> = {};
@@ -949,6 +961,13 @@ export function parseMermaidLayout(source: string): MermaidLayoutData {
           if (sz) size[k] = sz;
         }
       }
+      const clusters: Record<string, [number, number, number, number]> = {};
+      if (parsed && typeof parsed.clusters === "object" && parsed.clusters !== null) {
+        for (const [k, v] of Object.entries(parsed.clusters)) {
+          const rect = normalizeRectTuple(v);
+          if (rect) clusters[k] = rect;
+        }
+      }
       const edges: Record<string, MermaidEdgeLayoutEntry> = {};
       if (parsed && typeof parsed.edges === "object" && parsed.edges !== null) {
         for (const [k, v] of Object.entries(parsed.edges)) {
@@ -960,6 +979,7 @@ export function parseMermaidLayout(source: string): MermaidLayoutData {
         nodes,
         ...(Object.keys(pos).length > 0 ? { pos } : {}),
         ...(Object.keys(size).length > 0 ? { size } : {}),
+        ...(Object.keys(clusters).length > 0 ? { clusters } : {}),
         ...(Object.keys(edges).length > 0 ? { edges } : {}),
       };
     } catch {
@@ -975,6 +995,7 @@ export function hasMermaidLayout(source: string): boolean {
     Object.keys(layout.nodes).length > 0 ||
     (layout.pos ? Object.keys(layout.pos).length > 0 : false) ||
     (layout.size ? Object.keys(layout.size).length > 0 : false) ||
+    (layout.clusters ? Object.keys(layout.clusters).length > 0 : false) ||
     (layout.edges ? Object.keys(layout.edges).length > 0 : false)
   );
 }
@@ -1005,6 +1026,13 @@ export function writeMermaidLayout(source: string, layout: MermaidLayoutData): s
       if (clean) size[id] = clean;
     }
   }
+  const clusters: Record<string, [number, number, number, number]> = {};
+  if (layout.clusters) {
+    for (const [id, rect] of Object.entries(layout.clusters)) {
+      const clean = normalizeRectTuple(rect);
+      if (clean) clusters[id] = clean;
+    }
+  }
   const edges: Record<string, MermaidEdgeLayoutEntry> = {};
   if (layout.edges) {
     for (const [idx, raw] of Object.entries(layout.edges)) {
@@ -1015,13 +1043,15 @@ export function writeMermaidLayout(source: string, layout: MermaidLayoutData): s
   const hasNodes = Object.keys(nodes).length > 0;
   const hasPos = Object.keys(pos).length > 0;
   const hasSize = Object.keys(size).length > 0;
+  const hasClusters = Object.keys(clusters).length > 0;
   const hasEdges = Object.keys(edges).length > 0;
-  if (!hasNodes && !hasPos && !hasSize && !hasEdges) return clearMermaidLayout(source);
+  if (!hasNodes && !hasPos && !hasSize && !hasClusters && !hasEdges) return clearMermaidLayout(source);
 
   const payload: MermaidLayoutData = {
     nodes,
     ...(hasPos ? { pos } : {}),
     ...(hasSize ? { size } : {}),
+    ...(hasClusters ? { clusters } : {}),
     ...(hasEdges ? { edges } : {}),
   };
   const commentLine = `${LAYOUT_COMMENT_PREFIX} ${JSON.stringify(payload)}`;
@@ -1773,9 +1803,12 @@ export function setFlowchartDirection(source: string, direction: FlowchartDirect
   const replaced = line.replace(/^(\s*(?:flowchart|graph))(?:\s+(?:TD|TB|LR|RL|BT))?\b/i, `$1 ${direction}`);
   lines[model.headerLineIndex] = replaced;
   const next = lines.join("\n");
-  // Drop pinned absolute positions when the user explicitly changes diagram orientation so Dagre re-orients nodes.
+  // Drop pinned absolute positions and cluster rects when changing diagram orientation so Dagre re-orients cleanly.
   const layout = parseMermaidLayout(next);
-  if (layout.pos && Object.keys(layout.pos).length > 0) {
+  if (
+    (layout.pos && Object.keys(layout.pos).length > 0) ||
+    (layout.clusters && Object.keys(layout.clusters).length > 0)
+  ) {
     return writeMermaidLayout(next, {
       nodes: layout.nodes,
       ...(layout.size ? { size: layout.size } : {}),
@@ -2019,6 +2052,7 @@ function remapLayoutEdges(layout: MermaidLayoutData, removedEdgeIndices: Readonl
     nodes: layout.nodes,
     ...(layout.pos ? { pos: layout.pos } : {}),
     ...(layout.size ? { size: layout.size } : {}),
+    ...(layout.clusters ? { clusters: layout.clusters } : {}),
     ...(Object.keys(nextEdges).length > 0 ? { edges: nextEdges } : {}),
   };
 }
@@ -2220,6 +2254,7 @@ export function deleteFlowchartNodes(source: string, nodeIds: readonly string[])
       nodes: nextNodesLayout,
       ...(nextPosLayout ? { pos: nextPosLayout } : {}),
       ...(nextSizeLayout ? { size: nextSizeLayout } : {}),
+      ...(prevLayout.clusters ? { clusters: prevLayout.clusters } : {}),
       ...(prevLayout.edges ? { edges: prevLayout.edges } : {}),
     },
     removedEdges,

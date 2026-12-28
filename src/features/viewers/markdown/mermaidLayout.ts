@@ -90,11 +90,15 @@ const ORIG_VECTOR_EFFECT_ATTR = "data-openidea-orig-vector-effect";
 const ORIG_LABEL_TRANSFORM_ATTR = "data-openidea-orig-label-transform";
 const ORIG_FO_ATTR = "data-openidea-orig-fo";
 const ORIG_DIV_STYLE_ATTR = "data-openidea-orig-div-style";
+const ORIG_CLUSTER_LABEL_TRANSFORM_ATTR = "data-openidea-orig-cluster-label-transform";
+const APPLIED_CLUSTER_RECT_ATTR = "data-openidea-cluster-rect";
 
 export type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
 export const MIN_NODE_WIDTH = 44;
 export const MIN_NODE_HEIGHT = 28;
+export const MIN_CLUSTER_WIDTH = 80;
+export const MIN_CLUSTER_HEIGHT = 60;
 
 export interface SizeMatchGuide {
   axis: "w" | "h";
@@ -107,6 +111,14 @@ export interface ResizeNodeResult {
   box: SvgRect;
   size: [number, number];
   center: [number, number];
+  guides: SnapGuide[];
+  sizeMatches: SizeMatchGuide[];
+}
+
+export interface ResizeSubgraphResult {
+  box: SvgRect;
+  rect: [number, number, number, number];
+  size: [number, number];
   guides: SnapGuide[];
   sizeMatches: SizeMatchGuide[];
 }
@@ -294,6 +306,11 @@ function getCumulativeTranslate(el: Element, stopAt: Element): [number, number] 
 }
 
 export function getElementSvgBox(el: SVGGElement, svg: SVGSVGElement): SvgRect {
+  const clusterRect = parseNumberTuple(el.getAttribute(APPLIED_CLUSTER_RECT_ATTR), 4);
+  if (clusterRect && clusterRect[2]! > 0 && clusterRect[3]! > 0) {
+    const [x, y, width, height] = clusterRect as [number, number, number, number];
+    return { x, y, width, height, cx: x + width / 2, cy: y + height / 2 };
+  }
   const local = measureLocalBBox(el);
   const [tx, ty] = getCumulativeTranslate(el, svg);
   const x = local.x + tx;
@@ -995,10 +1012,13 @@ function applyNodeSizeToElement(g: SVGGElement, targetSize: readonly [number, nu
         fo.setAttribute(ORIG_FO_ATTR, `${fw},${fh}`);
       }
       const origFo = parseNumberTuple(fo.getAttribute(ORIG_FO_ATTR), 2);
+      const origFoW = origFo?.[0] ?? Math.max(24, ow - 24);
       const origFoH = origFo?.[1] ?? 24;
-      const padX = Math.min(20, Math.max(8, targetW * 0.12));
-      const availW = Math.max(24, Math.round(targetW - padX * 2));
+      // Preserve Mermaid's natural horizontal padding so widening a node never shrinks its text box below origFoW.
+      const origPadX = Math.max(6, Math.min(16, (ow - origFoW) / 2));
+      const availW = Math.max(24, Math.round(targetW - origPadX * 2));
       fo.setAttribute("width", String(availW));
+      fo.setAttribute("height", String(Math.max(origFoH, targetH)));
 
       const div = fo.querySelector<HTMLElement>("div");
       let nextH = origFoH;
@@ -1033,6 +1053,81 @@ function applyNodeSizeToElement(g: SVGGElement, targetSize: readonly [number, nu
 }
 
 /**
+ * Applies custom SVG-root bounds `[x, y, width, height]` to a Mermaid flowchart subgraph `<g class="cluster">`
+ * while keeping its `<g class="cluster-label">` title unscaled, horizontally centered, and pinned to its top margin.
+ * Fully reversible when `targetRect` is undefined.
+ */
+function applyClusterRectToElement(
+  g: SVGGElement,
+  svg: SVGSVGElement,
+  targetRect: readonly [number, number, number, number] | undefined,
+): boolean {
+  const rect = g.querySelector<SVGRectElement>(":scope > rect, rect");
+  if (!rect) return false;
+  const labelG = g.querySelector<SVGGElement>(":scope > g.cluster-label, g.cluster-label");
+
+  if (!rect.hasAttribute(ORIG_RECT_ATTR)) {
+    const rx = Number.parseFloat(rect.getAttribute("x") ?? "0") || 0;
+    const ry = Number.parseFloat(rect.getAttribute("y") ?? "0") || 0;
+    const rw = Number.parseFloat(rect.getAttribute("width") ?? "0") || 0;
+    const rh = Number.parseFloat(rect.getAttribute("height") ?? "0") || 0;
+    rect.setAttribute(ORIG_RECT_ATTR, `${rx},${ry},${rw},${rh}`);
+  }
+  if (labelG && !labelG.hasAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR)) {
+    labelG.setAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR, labelG.getAttribute("transform") ?? "");
+  }
+
+  const origRect = parseNumberTuple(rect.getAttribute(ORIG_RECT_ATTR), 4);
+  if (!origRect) return false;
+  const [ox, oy, ow, oh] = origRect as [number, number, number, number];
+
+  if (!targetRect) {
+    if (!g.hasAttribute(APPLIED_CLUSTER_RECT_ATTR)) return false;
+    rect.setAttribute("x", String(ox));
+    rect.setAttribute("y", String(oy));
+    rect.setAttribute("width", String(ow));
+    rect.setAttribute("height", String(oh));
+    if (labelG && labelG.hasAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR)) {
+      const origTr = labelG.getAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR) ?? "";
+      if (origTr) labelG.setAttribute("transform", origTr);
+      else labelG.removeAttribute("transform");
+    }
+    g.removeAttribute(APPLIED_CLUSTER_RECT_ATTR);
+    return false;
+  }
+
+  const [tx, ty] = getCumulativeTranslate(g, svg);
+  const rootX = targetRect[0];
+  const rootY = targetRect[1];
+  const width = Math.max(MIN_CLUSTER_WIDTH, targetRect[2]);
+  const height = Math.max(MIN_CLUSTER_HEIGHT, targetRect[3]);
+  const localX = rootX - tx;
+  const localY = rootY - ty;
+
+  rect.setAttribute("x", String(Number(localX.toFixed(2))));
+  rect.setAttribute("y", String(Number(localY.toFixed(2))));
+  rect.setAttribute("width", String(Number(width.toFixed(2))));
+  rect.setAttribute("height", String(Number(height.toFixed(2))));
+
+  if (labelG) {
+    const origTr = labelG.getAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR) ?? "";
+    const [origLx, origLy] = parseTransformTranslate(origTr);
+    // Keep Mermaid's original horizontal centering offset (`origLx - origCx`) and top margin (`origLy - oy`).
+    const origOffsetX = origLx - (ox + ow / 2);
+    const origTopMargin = origLy - oy;
+    const nextLx = localX + width / 2 + origOffsetX;
+    const nextLy = localY + origTopMargin;
+    labelG.setAttribute("transform", replaceTransformTranslate(origTr, nextLx, nextLy));
+  }
+
+  g.setAttribute(
+    APPLIED_CLUSTER_RECT_ATTR,
+    `${Math.round(rootX)},${Math.round(rootY)},${Math.round(width)},${Math.round(height)}`,
+  );
+  return true;
+}
+
+/**
  * Applies `%% openidea-layout:` offsets (relative node offsets, pinned absolute node positions,
  * custom node sizes, and custom edge routes/bends/ports) to a rendered Mermaid flowchart SVG in place.
  * Idempotent across repeated calls.
@@ -1047,10 +1142,12 @@ export function applyMermaidLayoutToSvg(
   const layout = layoutOverride ?? parseMermaidLayout(source);
   const hasPos = Boolean(layout.pos && Object.keys(layout.pos).length > 0);
   const hasSize = Boolean(layout.size && Object.keys(layout.size).length > 0);
+  const hasClusters = Boolean(layout.clusters && Object.keys(layout.clusters).length > 0);
   const hasOverrides =
     Object.keys(layout.nodes).length > 0 ||
     hasPos ||
     hasSize ||
+    hasClusters ||
     (layout.edges ? Object.keys(layout.edges).length > 0 : false);
   const model: FlowchartModel | null = parseFlowchart(source);
   if (!model) return false;
@@ -1106,17 +1203,28 @@ export function applyMermaidLayoutToSvg(
     }
   }
 
-  // Keep subgraph cluster boxes aligned when all member nodes shifted uniformly (e.g., global Dagre origin shift under pinned `pos`).
+  // Apply explicit custom subgraph bounds (`layout.clusters`) or keep unresized subgraphs framing their moved/resized members.
   const knownSubgraphs = new Set(model.subgraphs.map((s) => s.id));
   for (const g of svg.querySelectorAll<SVGGElement>("g.cluster")) {
     const sgId = extractSvgNodeId(g, knownSubgraphs.size > 0 ? knownSubgraphs : undefined);
     if (!sgId) continue;
+    g.setAttribute("data-openidea-cluster-id", sgId);
     if (!g.hasAttribute(ORIG_TRANSFORM_ATTR)) {
       g.setAttribute(ORIG_TRANSFORM_ATTR, g.getAttribute("transform") ?? "");
     }
     const origClusterTransform = g.getAttribute(ORIG_TRANSFORM_ATTR) ?? "";
+    const explicitCluster = layout.clusters?.[sgId];
+    if (explicitCluster) {
+      g.setAttribute("transform", origClusterTransform);
+      applyClusterRectToElement(g, svg, explicitCluster);
+      continue;
+    }
+
+    // Clear any previously applied manual rect before computing automatic framing.
+    applyClusterRectToElement(g, svg, undefined);
     const sgModel = model.subgraphs.find((s) => s.id === sgId);
-    const memberShifts = (sgModel?.nodeIds ?? [])
+    const memberIds = sgModel?.nodeIds ?? [];
+    const memberShifts = memberIds
       .map((nid) => nodeShift.get(nid))
       .filter((s): s is { dx: number; dy: number } => Boolean(s));
     if (
@@ -1133,6 +1241,45 @@ export function applyMermaidLayoutToSvg(
       );
     } else {
       g.setAttribute("transform", origClusterTransform);
+    }
+
+    // If any member node inside this subgraph has custom layout/size and now protrudes beyond the cluster box,
+    // automatically expand the cluster to enclose its members cleanly with padding.
+    const hasMemberOverride = memberIds.some((nid) =>
+      Boolean(layout.size?.[nid] || layout.pos?.[nid] || layout.nodes[nid]),
+    );
+    if (hasMemberOverride && memberIds.length > 0) {
+      const baseBox = getElementSvgBox(g, svg);
+      let mMinX = Infinity;
+      let mMinY = Infinity;
+      let mMaxX = -Infinity;
+      let mMaxY = -Infinity;
+      for (const nid of memberIds) {
+        const el = nodeById.get(nid);
+        if (!el) continue;
+        const b = getElementSvgBox(el, svg);
+        mMinX = Math.min(mMinX, b.x);
+        mMinY = Math.min(mMinY, b.y);
+        mMaxX = Math.max(mMaxX, b.x + b.width);
+        mMaxY = Math.max(mMaxY, b.y + b.height);
+      }
+      if (Number.isFinite(mMinX)) {
+        const padX = 20;
+        const padTop = 36;
+        const padBottom = 20;
+        const nextX = Math.min(baseBox.x, Math.round(mMinX - padX));
+        const nextY = Math.min(baseBox.y, Math.round(mMinY - padTop));
+        const nextR = Math.max(baseBox.x + baseBox.width, Math.round(mMaxX + padX));
+        const nextB = Math.max(baseBox.y + baseBox.height, Math.round(mMaxY + padBottom));
+        if (
+          nextX < baseBox.x - 0.5 ||
+          nextY < baseBox.y - 0.5 ||
+          nextR > baseBox.x + baseBox.width + 0.5 ||
+          nextB > baseBox.y + baseBox.height + 0.5
+        ) {
+          applyClusterRectToElement(g, svg, [nextX, nextY, nextR - nextX, nextB - nextY]);
+        }
+      }
     }
   }
 
@@ -1803,6 +1950,298 @@ export function computeNodeResize(
     box,
     size: [finalW, finalH],
     center: [Math.round(box.cx), Math.round(box.cy)],
+    guides,
+    sizeMatches,
+  };
+}
+
+/**
+ * Computes Lucidchart-style 8-handle resize geometry for a Mermaid subgraph (`g.cluster`) outer box.
+ * Snaps dragged edges against sibling subgraphs and nodes, and shows equal-width/height match brackets
+ * against sibling subgraphs so stacked groups align flush effortlessly.
+ */
+export function computeSubgraphResize(
+  subgraphId: string,
+  handle: ResizeHandle,
+  startBox: SvgRect,
+  dx: number,
+  dy: number,
+  geometry: SvgDiagramGeometry,
+  options?: {
+    lockAspect?: boolean;
+    fromCenter?: boolean;
+    snap?: boolean;
+    snapThreshold?: number;
+  },
+): ResizeSubgraphResult {
+  const lockAspect = Boolean(options?.lockAspect);
+  const fromCenter = Boolean(options?.fromCenter);
+  const snap = options?.snap !== false;
+  const threshold = options?.snapThreshold ?? 6;
+
+  const moveW = handle === "nw" || handle === "w" || handle === "sw";
+  const moveE = handle === "ne" || handle === "e" || handle === "se";
+  const moveN = handle === "nw" || handle === "n" || handle === "ne";
+  const moveS = handle === "sw" || handle === "s" || handle === "se";
+
+  const x1 = startBox.x;
+  const y1 = startBox.y;
+  const x2 = startBox.x + startBox.width;
+  const y2 = startBox.y + startBox.height;
+
+  let nx1 = x1;
+  let nx2 = x2;
+  let ny1 = y1;
+  let ny2 = y2;
+
+  if (fromCenter) {
+    const rawW = moveW ? startBox.width - 2 * dx : moveE ? startBox.width + 2 * dx : startBox.width;
+    const rawH = moveN ? startBox.height - 2 * dy : moveS ? startBox.height + 2 * dy : startBox.height;
+    const clampedW = Math.max(MIN_CLUSTER_WIDTH, rawW);
+    const clampedH = Math.max(MIN_CLUSTER_HEIGHT, rawH);
+    nx1 = startBox.cx - clampedW / 2;
+    nx2 = startBox.cx + clampedW / 2;
+    ny1 = startBox.cy - clampedH / 2;
+    ny2 = startBox.cy + clampedH / 2;
+  } else {
+    if (moveW) nx1 = Math.min(x2 - MIN_CLUSTER_WIDTH, x1 + dx);
+    if (moveE) nx2 = Math.max(x1 + MIN_CLUSTER_WIDTH, x2 + dx);
+    if (moveN) ny1 = Math.min(y2 - MIN_CLUSTER_HEIGHT, y1 + dy);
+    if (moveS) ny2 = Math.max(y1 + MIN_CLUSTER_HEIGHT, y2 + dy);
+  }
+
+  if (lockAspect && startBox.width > 0 && startBox.height > 0) {
+    const aspect = startBox.width / startBox.height;
+    const curW = nx2 - nx1;
+    const curH = ny2 - ny1;
+    if ((moveW || moveE) && (moveN || moveS)) {
+      const scaleW = curW / startBox.width;
+      const scaleH = curH / startBox.height;
+      const minScale = Math.max(MIN_CLUSTER_WIDTH / startBox.width, MIN_CLUSTER_HEIGHT / startBox.height);
+      const scale = Math.max(minScale, Math.abs(scaleW - 1) >= Math.abs(scaleH - 1) ? scaleW : scaleH);
+      const lockedW = startBox.width * scale;
+      const lockedH = startBox.height * scale;
+      if (fromCenter) {
+        nx1 = startBox.cx - lockedW / 2;
+        nx2 = startBox.cx + lockedW / 2;
+        ny1 = startBox.cy - lockedH / 2;
+        ny2 = startBox.cy + lockedH / 2;
+      } else {
+        if (moveW) {
+          nx1 = x2 - lockedW;
+          nx2 = x2;
+        } else {
+          nx1 = x1;
+          nx2 = x1 + lockedW;
+        }
+        if (moveN) {
+          ny1 = y2 - lockedH;
+          ny2 = y2;
+        } else {
+          ny1 = y1;
+          ny2 = y1 + lockedH;
+        }
+      }
+    } else if (moveW || moveE) {
+      const lockedH = Math.max(MIN_CLUSTER_HEIGHT, curW / aspect);
+      const lockedW = Math.max(MIN_CLUSTER_WIDTH, lockedH * aspect);
+      if (fromCenter) {
+        nx1 = startBox.cx - lockedW / 2;
+        nx2 = startBox.cx + lockedW / 2;
+      } else if (moveW) {
+        nx1 = x2 - lockedW;
+        nx2 = x2;
+      } else {
+        nx1 = x1;
+        nx2 = x1 + lockedW;
+      }
+      ny1 = startBox.cy - lockedH / 2;
+      ny2 = startBox.cy + lockedH / 2;
+    } else if (moveN || moveS) {
+      const lockedW = Math.max(MIN_CLUSTER_WIDTH, curH * aspect);
+      const lockedH = Math.max(MIN_CLUSTER_HEIGHT, lockedW / aspect);
+      if (fromCenter) {
+        ny1 = startBox.cy - lockedH / 2;
+        ny2 = startBox.cy + lockedH / 2;
+      } else if (moveN) {
+        ny1 = y2 - lockedH;
+        ny2 = y2;
+      } else {
+        ny1 = y1;
+        ny2 = y1 + lockedH;
+      }
+      nx1 = startBox.cx - lockedW / 2;
+      nx2 = startBox.cx + lockedW / 2;
+    }
+  }
+
+  const guides: SnapGuide[] = [];
+  const sizeMatches: SizeMatchGuide[] = [];
+  const siblingSubgraphs = geometry.subgraphs.filter((sg) => sg.id !== subgraphId);
+  const edgeSnapBoxes: SvgRect[] = [...siblingSubgraphs.map((s) => s.box), ...geometry.nodes.map((n) => n.box)];
+
+  if (snap && !lockAspect) {
+    let snappedX = false;
+    if ((moveW || moveE) && !fromCenter && edgeSnapBoxes.length > 0) {
+      const edgeX = moveW ? nx1 : nx2;
+      let bestDist = threshold + 1;
+      let bestSnap = edgeX;
+      let bestGuide: SnapGuide | null = null;
+      for (const other of edgeSnapBoxes) {
+        for (const ox of [other.x, other.x + other.width, other.cx]) {
+          const dist = Math.abs(ox - edgeX);
+          if (dist <= threshold && dist < bestDist) {
+            const candW = moveW ? nx2 - ox : ox - nx1;
+            if (candW < MIN_CLUSTER_WIDTH) continue;
+            bestDist = dist;
+            bestSnap = ox;
+            bestGuide = {
+              axis: "x",
+              pos: ox,
+              from: Math.min(ny1, other.y) - 14,
+              to: Math.max(ny2, other.y + other.height) + 14,
+            };
+          }
+        }
+      }
+      if (bestGuide) {
+        if (moveW) nx1 = bestSnap;
+        else nx2 = bestSnap;
+        guides.push(bestGuide);
+        snappedX = true;
+      }
+    }
+
+    if (!snappedX && (moveW || moveE) && siblingSubgraphs.length > 0) {
+      const candW = nx2 - nx1;
+      const sizeThresh = Math.min(6, threshold);
+      let bestDist = sizeThresh + 1;
+      let bestMatch: SvgRect | null = null;
+      for (const sg of siblingSubgraphs) {
+        if (sg.box.width < MIN_CLUSTER_WIDTH) continue;
+        const dist = Math.abs(sg.box.width - candW);
+        if (dist <= sizeThresh && dist < bestDist) {
+          bestDist = dist;
+          bestMatch = sg.box;
+        }
+      }
+      if (bestMatch) {
+        const w = bestMatch.width;
+        if (fromCenter) {
+          nx1 = startBox.cx - w / 2;
+          nx2 = startBox.cx + w / 2;
+        } else if (moveW) {
+          nx1 = nx2 - w;
+        } else {
+          nx2 = nx1 + w;
+        }
+        sizeMatches.push({
+          axis: "w",
+          value: Math.round(w),
+          targetBox: {
+            x: nx1,
+            y: ny1,
+            width: nx2 - nx1,
+            height: ny2 - ny1,
+            cx: (nx1 + nx2) / 2,
+            cy: (ny1 + ny2) / 2,
+          },
+          matchBox: bestMatch,
+        });
+      }
+    }
+
+    let snappedY = false;
+    if ((moveN || moveS) && !fromCenter && edgeSnapBoxes.length > 0) {
+      const edgeY = moveN ? ny1 : ny2;
+      let bestDist = threshold + 1;
+      let bestSnap = edgeY;
+      let bestGuide: SnapGuide | null = null;
+      for (const other of edgeSnapBoxes) {
+        for (const oy of [other.y, other.y + other.height, other.cy]) {
+          const dist = Math.abs(oy - edgeY);
+          if (dist <= threshold && dist < bestDist) {
+            const candH = moveN ? ny2 - oy : oy - ny1;
+            if (candH < MIN_CLUSTER_HEIGHT) continue;
+            bestDist = dist;
+            bestSnap = oy;
+            bestGuide = {
+              axis: "y",
+              pos: oy,
+              from: Math.min(nx1, other.x) - 14,
+              to: Math.max(nx2, other.x + other.width) + 14,
+            };
+          }
+        }
+      }
+      if (bestGuide) {
+        if (moveN) ny1 = bestSnap;
+        else ny2 = bestSnap;
+        guides.push(bestGuide);
+        snappedY = true;
+      }
+    }
+
+    if (!snappedY && (moveN || moveS) && siblingSubgraphs.length > 0) {
+      const candH = ny2 - ny1;
+      const sizeThresh = Math.min(6, threshold);
+      let bestDist = sizeThresh + 1;
+      let bestMatch: SvgRect | null = null;
+      for (const sg of siblingSubgraphs) {
+        if (sg.box.height < MIN_CLUSTER_HEIGHT) continue;
+        const dist = Math.abs(sg.box.height - candH);
+        if (dist <= sizeThresh && dist < bestDist) {
+          bestDist = dist;
+          bestMatch = sg.box;
+        }
+      }
+      if (bestMatch) {
+        const h = bestMatch.height;
+        if (fromCenter) {
+          ny1 = startBox.cy - h / 2;
+          ny2 = startBox.cy + h / 2;
+        } else if (moveN) {
+          ny1 = ny2 - h;
+        } else {
+          ny2 = ny1 + h;
+        }
+        sizeMatches.push({
+          axis: "h",
+          value: Math.round(h),
+          targetBox: {
+            x: nx1,
+            y: ny1,
+            width: nx2 - nx1,
+            height: ny2 - ny1,
+            cx: (nx1 + nx2) / 2,
+            cy: (ny1 + ny2) / 2,
+          },
+          matchBox: bestMatch,
+        });
+      }
+    }
+  }
+
+  const finalW = Math.max(MIN_CLUSTER_WIDTH, Math.round(nx2 - nx1));
+  const finalH = Math.max(MIN_CLUSTER_HEIGHT, Math.round(ny2 - ny1));
+  const fx1 = fromCenter || (!moveW && !moveE) ? startBox.cx - finalW / 2 : moveW && !moveE ? x2 - finalW : nx1;
+  const fy1 = fromCenter || (!moveN && !moveS) ? startBox.cy - finalH / 2 : moveN && !moveS ? y2 - finalH : ny1;
+  const rx = Math.round(fx1);
+  const ry = Math.round(fy1);
+  const box: SvgRect = {
+    x: rx,
+    y: ry,
+    width: finalW,
+    height: finalH,
+    cx: rx + finalW / 2,
+    cy: ry + finalH / 2,
+  };
+  for (const m of sizeMatches) m.targetBox = box;
+
+  return {
+    box,
+    rect: [rx, ry, finalW, finalH],
+    size: [finalW, finalH],
     guides,
     sizeMatches,
   };

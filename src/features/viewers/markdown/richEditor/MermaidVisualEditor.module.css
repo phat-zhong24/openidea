@@ -288,8 +288,32 @@
 .subgraphHit {
   fill: transparent;
   stroke: transparent;
-  stroke-width: 2;
+  stroke-width: 12;
   pointer-events: stroke;
+}
+
+.subgraphTitleHit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+
+.subgraphOutline {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 1.75;
+  pointer-events: none;
+}
+
+.subgraphOutlineHover {
+  stroke: color-mix(in srgb, var(--accent) 60%, transparent);
+  stroke-dasharray: 4 3;
+}
+
+.subgraphOutlineSelected {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: none;
 }
 
 .subgraphDropTarget {

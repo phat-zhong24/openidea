@@ -1033,4 +1033,69 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.doubleClick(seAfter);
     await waitFor(() => expect(view.state.doc.toString()).not.toContain('"size"'));
   });
+
+  it("supports selecting and resizing subgraph outer boxes with 8 Lucidchart handles, context menu Reset size, and handle double-click reset", async () => {
+    const doc = [
+      "```mermaid",
+      "flowchart LR",
+      '  subgraph SG1["Outer Group"]',
+      "    A[API] --> B[Service]",
+      "  end",
+      "```",
+      "",
+    ].join("\n");
+    const { view, rendered } = mountDoc(doc);
+
+    await waitFor(() => expect(rendered.container.querySelector("[data-md-mermaid-preview] svg")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+    const overlay = await waitFor(() => {
+      const el = rendered.container.querySelector<SVGSVGElement>("[data-mermaid-overlay]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    mockSvgBounds(overlay);
+
+    // Click subgraph border/header -> shows 8 Lucidchart resize handles for SG1
+    const sgHit = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="SG1"]')!;
+    fireEvent.pointerDown(sgHit, { button: 0, clientX: 60, clientY: 25 });
+    fireEvent.pointerUp(sgHit, { button: 0, clientX: 60, clientY: 25 });
+
+    await waitFor(() => {
+      expect(overlay.querySelectorAll('[data-resize-subgraph="SG1"]').length).toBe(8);
+    });
+
+    // Drag SE handle (+60, +40) -> shows W × H preview and writes clusters.SG1 in openidea-layout
+    const se = overlay.querySelector<SVGRectElement>('[data-resize-subgraph="SG1"][data-resize-handle="se"]')!;
+    fireEvent.pointerDown(se, { button: 0, clientX: 180, clientY: 140 });
+    fireEvent.pointerMove(overlay, { clientX: 240, clientY: 180 });
+    expect(overlay.querySelector("[data-mermaid-resize-preview]")).toHaveTextContent("220 × 160");
+    fireEvent.pointerUp(overlay, { clientX: 240, clientY: 180 });
+
+    await waitFor(() => {
+      expect(view.state.doc.toString()).toContain('"clusters":{"SG1":[20,20,220,160]}');
+    });
+
+    // Right-click resized subgraph -> context menu shows Edit label and Reset size
+    const resizedSgHit = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="SG1"]')!;
+    fireEvent.contextMenu(resizedSgHit, { clientX: 60, clientY: 25 });
+    const menu = await waitFor(() => screen.getByRole("menu"));
+    expect(within(menu).getByRole("menuitem", { name: "Edit label" })).toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Reset size" }));
+
+    await waitFor(() => expect(view.state.doc.toString()).not.toContain('"clusters"'));
+
+    // Resize again, then double-click handle -> resets back to auto-fit size
+    const se2 = await waitFor(() =>
+      overlay.querySelector<SVGRectElement>('[data-resize-subgraph="SG1"][data-resize-handle="se"]')!,
+    );
+    fireEvent.pointerDown(se2, { button: 0, clientX: 180, clientY: 140 });
+    fireEvent.pointerMove(overlay, { clientX: 230, clientY: 170 });
+    fireEvent.pointerUp(overlay, { clientX: 230, clientY: 170 });
+    await waitFor(() => expect(view.state.doc.toString()).toContain('"clusters":{"SG1":[20,20,210,150]}'));
+
+    const seAfter = overlay.querySelector<SVGRectElement>('[data-resize-subgraph="SG1"][data-resize-handle="se"]')!;
+    fireEvent.doubleClick(seAfter);
+    await waitFor(() => expect(view.state.doc.toString()).not.toContain('"clusters"'));
+  });
 });
