@@ -1124,8 +1124,14 @@ describe("MermaidVisualEditor in Live Preview", () => {
 
     fireEvent.keyDown(rootEl, { key: "g", metaKey: true });
     await waitFor(() => expect(view.state.doc.toString()).toContain('subgraph sg1 ["Group"]'));
-    const groupTitleInput = await waitFor(() => screen.getByLabelText<HTMLTextAreaElement>("Diagram label"));
-    fireEvent.change(groupTitleInput, { target: { value: "Backend Tier" } });
+    const groupTitleInput = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
+    // Floating Text Formatting toolbar appears automatically while editing a group title!
+    const groupTextToolbar = await waitFor(() => screen.getByRole("toolbar", { name: "Text formatting" }));
+    fireEvent.click(within(groupTextToolbar).getByRole("button", { name: "Bold" }));
+    await waitFor(() => expect(view.state.doc.toString()).toContain("font-weight:bold"));
+    fireEvent.click(within(groupTextToolbar).getByRole("button", { name: "Align left" }));
+    await waitFor(() => expect(view.state.doc.toString()).toContain("text-align:left"));
+    setRichLabelText(groupTitleInput, "Backend Tier");
     fireEvent.keyDown(groupTitleInput, { key: "Enter", metaKey: true });
     await waitFor(() => expect(view.state.doc.toString()).toContain('subgraph sg1 ["Backend Tier"]'));
 
@@ -1169,7 +1175,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
       expect(text).toContain('subgraph sg1 ["Group"]');
       expect(text).toContain("D[New node]");
     });
-    const newGroupInput = await waitFor(() => screen.getByLabelText<HTMLTextAreaElement>("Diagram label"));
+    const newGroupInput = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
     fireEvent.keyDown(newGroupInput, { key: "Escape" });
 
     // 6. Delete selected group removes both the group and its starter node D

@@ -791,9 +791,20 @@ function matchEdgeLabelsToPaths(
   return matched;
 }
 
+function readClusterTextStyle(labelG: SVGGElement): { align: "left" | "center" | "right"; decoration: string | null } {
+  const span = labelG.querySelector<HTMLElement>("span[style]");
+  const style = `${labelG.getAttribute("style") ?? ""};${span?.getAttribute("style") ?? ""}`;
+  const alignMatch = style.match(/text-align\s*:\s*(left|center|right)/i);
+  const align = (alignMatch ? alignMatch[1]!.toLowerCase() : "center") as "left" | "center" | "right";
+  const decoMatch = style.match(/text-decoration\s*:\s*([^;!]+)/i);
+  const decoration = decoMatch ? decoMatch[1]!.trim() : null;
+  return { align, decoration };
+}
+
 /**
- * Forwards `text-align: left|center|right` from Mermaid node `<g class="label" style="...">`
- * onto its `<foreignObject> > <div>` container (which Mermaid hard-codes to `text-align: center`).
+ * Forwards `text-align: left|center|right` and `text-decoration` from Mermaid node `<g class="label" style="...">`
+ * and subgraph `<g class="cluster-label">` onto their `<foreignObject>` inner HTML containers so alignment,
+ * underline, and strikethrough render identically across Preview Only, Split, and Live Preview.
  */
 export function syncMermaidNodeTextAlignment(svg: SVGSVGElement): void {
   for (const g of svg.querySelectorAll<SVGGElement>("g.node g.label")) {
@@ -816,6 +827,47 @@ export function syncMermaidNodeTextAlignment(svg: SVGSVGElement): void {
       const deco = decoMatch[1]!.trim();
       for (const child of g.querySelectorAll<HTMLElement>("foreignObject p, foreignObject .nodeLabel")) {
         child.style.textDecoration = deco;
+      }
+    }
+  }
+
+  for (const cluster of svg.querySelectorAll<SVGGElement>("g.cluster")) {
+    const labelG = cluster.querySelector<SVGGElement>(":scope > g.cluster-label, g.cluster-label");
+    if (!labelG) continue;
+    const { align, decoration } = readClusterTextStyle(labelG);
+    const fo = labelG.querySelector<SVGForeignObjectElement>("foreignObject");
+    const div = fo?.querySelector<HTMLElement>("div") ?? null;
+    if (decoration) {
+      for (const child of labelG.querySelectorAll<HTMLElement>(
+        "foreignObject p, foreignObject .nodeLabel, foreignObject span",
+      )) {
+        child.style.textDecoration = decoration;
+      }
+    }
+    if (align !== "center") {
+      if (div) {
+        div.style.display = "block";
+        div.style.width = "100%";
+        div.style.textAlign = align;
+      }
+      for (const child of labelG.querySelectorAll<HTMLElement>("foreignObject p, foreignObject .nodeLabel")) {
+        child.style.textAlign = align;
+      }
+      const rect = cluster.querySelector<SVGRectElement>(":scope > rect, rect");
+      if (rect && !cluster.hasAttribute(APPLIED_CLUSTER_RECT_ATTR)) {
+        if (!labelG.hasAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR)) {
+          labelG.setAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR, labelG.getAttribute("transform") ?? "");
+        }
+        const origTr = labelG.getAttribute(ORIG_CLUSTER_LABEL_TRANSFORM_ATTR) ?? "";
+        const [, origLy] = parseTransformTranslate(origTr);
+        const rx = Number.parseFloat(rect.getAttribute("x") ?? "0") || 0;
+        const rw = Number.parseFloat(rect.getAttribute("width") ?? "0") || 0;
+        const lw = Number.parseFloat(fo?.getAttribute("width") ?? "0") || 0;
+        if (rw > 0 && lw > 0) {
+          const pad = 12;
+          const nextLx = align === "left" ? rx + pad : Math.max(rx + pad, rx + rw - lw - pad);
+          labelG.setAttribute("transform", replaceTransformTranslate(origTr, nextLx, origLy));
+        }
       }
     }
   }
@@ -1139,6 +1191,7 @@ function applyClusterRectToElement(
     const [origLx, origLy] = parseTransformTranslate(origTr);
     const origTopMargin = origLy - oy;
     const origFo = fo ? parseNumberTuple(fo.getAttribute(ORIG_FO_ATTR), 2) : null;
+    const { align } = readClusterTextStyle(labelG);
     const availW = Math.max(48, Math.round(width - 24));
 
     if (fo && origFo && availW < origFo[0]!) {
@@ -1151,7 +1204,7 @@ function applyClusterRectToElement(
         div.style.maxWidth = `${availW}px`;
         div.style.whiteSpace = "normal";
         div.style.overflowWrap = "break-word";
-        div.style.textAlign = "center";
+        div.style.textAlign = align;
         if (div.isConnected && div.scrollHeight > 0) {
           nextH = Math.max(18, Math.ceil(div.scrollHeight));
         }
@@ -1162,9 +1215,18 @@ function applyClusterRectToElement(
       labelG.setAttribute("transform", replaceTransformTranslate(origTr, nextLx, nextLy));
     } else {
       restoreClusterLabelBox();
-      // Keep Mermaid's original horizontal centering offset (`origLx - origCx`) and top margin (`origLy - oy`).
-      const origOffsetX = origLx - (ox + ow / 2);
-      const nextLx = localX + width / 2 + origOffsetX;
+      const labelW = origFo?.[0] ?? 0;
+      const pad = 12;
+      let nextLx: number;
+      if (align === "left" && labelW > 0) {
+        nextLx = localX + pad;
+      } else if (align === "right" && labelW > 0) {
+        nextLx = Math.max(localX + pad, localX + width - labelW - pad);
+      } else {
+        // Keep Mermaid's original horizontal centering offset (`origLx - origCx`).
+        const origOffsetX = origLx - (ox + ow / 2);
+        nextLx = localX + width / 2 + origOffsetX;
+      }
       const nextLy = localY + origTopMargin;
       labelG.setAttribute("transform", replaceTransformTranslate(origTr, nextLx, nextLy));
     }

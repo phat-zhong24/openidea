@@ -2435,7 +2435,10 @@ export function ungroupFlowchartSubgraph(source: string, subgraphId: string): st
   }
 
   const removeLines = new Set<number>([sg.startLine, sg.endLine]);
-  if (sg.styleLineIndex !== undefined) removeLines.add(sg.styleLineIndex);
+  const sgStyleRe = new RegExp(`^\\s*style\\s+${subgraphId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+`);
+  for (let i = 0; i < lines.length; i++) {
+    if (sgStyleRe.test(lines[i]!)) removeLines.add(i);
+  }
 
   const nextLines: string[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -2486,8 +2489,11 @@ export function deleteFlowchartSubgraph(source: string, subgraphId: string): str
   if (reSg) {
     const lines = current.split("\n");
     const styleLineIndices = new Set<number>();
-    for (const s of reParsed!.subgraphs) {
-      if (targetSgs.has(s.id) && s.styleLineIndex !== undefined) styleLineIndices.add(s.styleLineIndex);
+    const targetStyleRes = [...targetSgs].map(
+      (id) => new RegExp(`^\\s*style\\s+${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+`),
+    );
+    for (let i = 0; i < lines.length; i++) {
+      if (targetStyleRes.some((re) => re.test(lines[i]!))) styleLineIndices.add(i);
     }
     const nextLines: string[] = [];
     for (let i = 0; i < lines.length; i++) {

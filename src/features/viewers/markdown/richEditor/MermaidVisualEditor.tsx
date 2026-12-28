@@ -1505,6 +1505,7 @@ export function MermaidVisualEditor({
     | "edgeArrow"
     | "groupFill"
     | "groupBorder"
+    | "groupText"
     | null
   >(null);
   const [inspectorMenuPlacement, setInspectorMenuPlacement] = useState<"down" | "up">("down");
@@ -1646,7 +1647,7 @@ export function MermaidVisualEditor({
 
   const syncRichSelectionState = useCallback(() => {
     const richEl = richInputRef.current;
-    if (!richEl || inlineLabel?.kind !== "node") return;
+    if (!richEl || (inlineLabel?.kind !== "node" && inlineLabel?.kind !== "subgraph")) return;
     const sel = getPlainTextSelection(richEl);
     if (!sel) return;
     lastRichSelRef.current = sel;
@@ -1659,7 +1660,7 @@ export function MermaidVisualEditor({
       lastRichSelRef.current = null;
       return;
     }
-    if (inlineLabel.kind === "node") {
+    if (inlineLabel.kind === "node" || inlineLabel.kind === "subgraph") {
       const richEl = richInputRef.current;
       if (!richEl) return;
       richEl.innerHTML = sanitizeMermaidInlineHtml(inlineLabel.initial);
@@ -1672,6 +1673,9 @@ export function MermaidVisualEditor({
         setPlainTextSelection(richEl, 0, total);
         lastRichSelRef.current = { start: 0, end: total, total };
       }
+      setInlineSelectionFlags(
+        inspectRichLabelSelection(inlineLabel.initial, inlineLabel.selectAll === false ? total : 0, total),
+      );
       return;
     }
     const input = inlineInputRef.current;
@@ -1685,9 +1689,9 @@ export function MermaidVisualEditor({
     }
   }, [inlineLabel]);
 
-  // Auto-size group title and edge label textareas to their content height so wrapped lines never clip.
+  // Auto-size edge label textareas to their content height so wrapped lines never clip.
   useLayoutEffect(() => {
-    if (!inlineLabel || inlineLabel.kind === "node") return;
+    if (!inlineLabel || inlineLabel.kind !== "edge") return;
     const input = inlineInputRef.current;
     if (!input) return;
     input.style.height = "auto";
@@ -1697,7 +1701,7 @@ export function MermaidVisualEditor({
   }, [inlineLabel, inlineLabelDraft, geometry]);
 
   useEffect(() => {
-    if (inlineLabel?.kind !== "node") return;
+    if (inlineLabel?.kind !== "node" && inlineLabel?.kind !== "subgraph") return;
     const onSelectionChange = () => syncRichSelectionState();
     document.addEventListener("selectionchange", onSelectionChange);
     return () => document.removeEventListener("selectionchange", onSelectionChange);
@@ -1746,16 +1750,22 @@ export function MermaidVisualEditor({
       }
     } else if (inlineLabel.kind === "subgraph") {
       const sgg = geometry?.subgraphs.find((s) => s.id === inlineLabel.id);
+      const editingSg = flowchart?.subgraphs.find((s) => s.id === inlineLabel.id);
       const labelG = sgg?.element.querySelector<SVGGElement>("g.cluster-label");
-      const input = inlineInputRef.current;
-      if (input) {
+      const richEl = richInputRef.current;
+      if (richEl) {
         const textSample = labelG?.querySelector<HTMLElement>(
           "foreignObject .nodeLabel, foreignObject p, foreignObject span",
         );
-        const baseFontPx = (textSample ? Number.parseFloat(getComputedStyle(textSample).fontSize) : NaN) || 14;
-        input.style.fontSize = `${Math.max(10, Number((baseFontPx * scale).toFixed(2)))}px`;
-        const computedColor = textSample ? getComputedStyle(textSample).color : "";
-        if (computedColor) input.style.color = computedColor;
+        const baseFontPx =
+          Number.parseFloat(editingSg?.style?.fontSize ?? "") ||
+          (textSample ? Number.parseFloat(getComputedStyle(textSample).fontSize) : NaN) ||
+          14;
+        richEl.style.fontSize = `${Math.max(10, Number((baseFontPx * scale).toFixed(2)))}px`;
+        if (!editingSg?.style?.color) {
+          const computedColor = textSample ? getComputedStyle(textSample).color : "";
+          if (computedColor) richEl.style.color = computedColor;
+        }
       }
       hideEl(labelG);
     }
@@ -3783,14 +3793,27 @@ export function MermaidVisualEditor({
     commitSource(next);
   };
 
+  type TextStyleTarget = { kind: "nodes"; ids: readonly string[] } | { kind: "subgraph"; id: string };
+
+  const applyStyleToTarget = (target: TextStyleTarget, patch: Partial<FlowchartNodeStyle> | null) => {
+    if (target.kind === "subgraph") {
+      commitSource(setFlowchartSubgraphStyle(source, target.id, patch));
+      return;
+    }
+    applyStyleToNodes(target.ids, patch);
+  };
+
   const applyTextFormatAction = (
-    targetNodeIds: readonly string[],
+    target: TextStyleTarget,
     targetStyle: FlowchartNodeStyle | undefined,
     tag: RichLabelTag,
   ) => {
-    // When editing a node in-place, apply live WYSIWYG formatting directly inside the rich editor (zero raw HTML tags shown).
+    // When editing a node or group title in-place, apply live WYSIWYG formatting directly inside the rich editor (zero raw HTML tags shown).
     const richEl = richInputRef.current;
-    if (inlineLabel?.kind === "node" && richEl) {
+    const isRichInline =
+      (target.kind === "nodes" && inlineLabel?.kind === "node") ||
+      (target.kind === "subgraph" && inlineLabel?.kind === "subgraph" && inlineLabel.id === target.id);
+    if (isRichInline && richEl) {
       const currentDraft = inlineLabelActiveRef.current?.draft ?? serializeRichLabelDom(richEl);
       const sel = getPlainTextSelection(richEl) ?? lastRichSelRef.current;
 
@@ -3807,7 +3830,7 @@ export function MermaidVisualEditor({
         return;
       }
 
-      // All text selected or collapsed caret -> keep Mermaid source clean via whole-node `style` and strip conflicting inline tags.
+      // All text selected or collapsed caret -> keep Mermaid source clean via whole-target `style` and strip conflicting inline tags.
       const total = parseMermaidRichRuns(currentDraft).length;
       const allInlineTagged = total > 0 && inspectRichLabelSelection(currentDraft, 0, total)[tag];
       const stripped = stripRichLabelTag(currentDraft, tag);
@@ -3823,7 +3846,7 @@ export function MermaidVisualEditor({
         setInlineSelectionFlags(inspectRichLabelSelection(stripped, restoreStart, restoreEnd));
       }
 
-      const wholeNodeActive =
+      const wholeTargetActive =
         tag === "b"
           ? targetStyle?.fontWeight === "bold"
           : tag === "i"
@@ -3832,40 +3855,54 @@ export function MermaidVisualEditor({
               ? hasTextDecorationToken(targetStyle?.textDecoration, "underline")
               : hasTextDecorationToken(targetStyle?.textDecoration, "line-through");
 
-      // If the entire text was formatted via inline `<tag>` (e.g. `<b>Auth</b>`) and whole-node style was off, stripping it already toggled it OFF.
-      if (!wholeNodeActive && allInlineTagged) {
+      // If the entire text was formatted via inline `<tag>` (e.g. `<b>Auth</b>`) and whole-target style was off, stripping it already toggled it OFF.
+      if (!wholeTargetActive && allInlineTagged) {
         return;
       }
     }
 
-    // Toggle whole-node Mermaid style property (allowing underline + line-through to combine).
+    // Toggle whole-node / whole-group Mermaid style property (allowing underline + line-through to combine).
     if (tag === "b") {
-      applyStyleToNodes(targetNodeIds, { fontWeight: targetStyle?.fontWeight === "bold" ? undefined : "bold" });
+      applyStyleToTarget(target, { fontWeight: targetStyle?.fontWeight === "bold" ? undefined : "bold" });
     } else if (tag === "i") {
-      applyStyleToNodes(targetNodeIds, { fontStyle: targetStyle?.fontStyle === "italic" ? undefined : "italic" });
+      applyStyleToTarget(target, { fontStyle: targetStyle?.fontStyle === "italic" ? undefined : "italic" });
     } else if (tag === "u") {
-      applyStyleToNodes(targetNodeIds, {
+      applyStyleToTarget(target, {
         textDecoration: toggleTextDecorationValue(targetStyle?.textDecoration, "underline"),
       });
     } else {
-      applyStyleToNodes(targetNodeIds, {
+      applyStyleToTarget(target, {
         textDecoration: toggleTextDecorationValue(targetStyle?.textDecoration, "line-through"),
       });
     }
   };
 
-  const renderTextControls = (targetNodeIds: readonly string[], targetStyle: FlowchartNodeStyle | undefined) => {
+  const renderTextControls = (target: TextStyleTarget, targetStyle: FlowchartNodeStyle | undefined) => {
     const activeFont = targetStyle?.fontFamily ?? "";
     const activeSize = targetStyle?.fontSize ?? "";
     const activeAlign: FlowchartTextAlign = targetStyle?.textAlign ?? "center";
-    const editingInlineNode = inlineLabel?.kind === "node";
-    const isBold = targetStyle?.fontWeight === "bold" || (editingInlineNode && inlineSelectionFlags.b);
-    const isItalic = targetStyle?.fontStyle === "italic" || (editingInlineNode && inlineSelectionFlags.i);
+    const editingRichInline =
+      (target.kind === "nodes" && inlineLabel?.kind === "node") ||
+      (target.kind === "subgraph" && inlineLabel?.kind === "subgraph" && inlineLabel.id === target.id);
+    const isBold = targetStyle?.fontWeight === "bold" || (editingRichInline && inlineSelectionFlags.b);
+    const isItalic = targetStyle?.fontStyle === "italic" || (editingRichInline && inlineSelectionFlags.i);
     const isUnderline =
-      hasTextDecorationToken(targetStyle?.textDecoration, "underline") || (editingInlineNode && inlineSelectionFlags.u);
+      hasTextDecorationToken(targetStyle?.textDecoration, "underline") || (editingRichInline && inlineSelectionFlags.u);
     const isStrike =
       hasTextDecorationToken(targetStyle?.textDecoration, "line-through") ||
-      (editingInlineNode && inlineSelectionFlags.s);
+      (editingRichInline && inlineSelectionFlags.s);
+
+    const restoreRichFocus = () => {
+      if (!editingRichInline) return;
+      requestAnimationFrame(() => {
+        const el = richInputRef.current;
+        if (!el) return;
+        el.focus({ preventScroll: true });
+        if (lastRichSelRef.current) {
+          setPlainTextSelection(el, lastRichSelRef.current.start, lastRichSelRef.current.end);
+        }
+      });
+    };
 
     return (
       <>
@@ -3887,7 +3924,7 @@ export function MermaidVisualEditor({
                 aria-label={`${tx("Text color")}: ${tx(preset.label)}`}
                 title={`${tx("Text color")}: ${tx(preset.label)}`}
                 aria-pressed={active}
-                onClick={() => applyStyleToNodes(targetNodeIds, { color: preset.color })}
+                onClick={() => applyStyleToTarget(target, { color: preset.color })}
               />
             );
           })}
@@ -3901,17 +3938,8 @@ export function MermaidVisualEditor({
           title={tx("Font")}
           value={activeFont}
           onChange={(e) => {
-            applyStyleToNodes(targetNodeIds, { fontFamily: e.target.value || undefined });
-            if (inlineLabel?.kind === "node") {
-              requestAnimationFrame(() => {
-                const el = richInputRef.current;
-                if (!el) return;
-                el.focus({ preventScroll: true });
-                if (lastRichSelRef.current) {
-                  setPlainTextSelection(el, lastRichSelRef.current.start, lastRichSelRef.current.end);
-                }
-              });
-            }
+            applyStyleToTarget(target, { fontFamily: e.target.value || undefined });
+            restoreRichFocus();
           }}
         >
           {FONT_FAMILIES.map((f) => (
@@ -3927,17 +3955,8 @@ export function MermaidVisualEditor({
           title={tx("Font size")}
           value={activeSize}
           onChange={(e) => {
-            applyStyleToNodes(targetNodeIds, { fontSize: e.target.value || undefined });
-            if (inlineLabel?.kind === "node") {
-              requestAnimationFrame(() => {
-                const el = richInputRef.current;
-                if (!el) return;
-                el.focus({ preventScroll: true });
-                if (lastRichSelRef.current) {
-                  setPlainTextSelection(el, lastRichSelRef.current.start, lastRichSelRef.current.end);
-                }
-              });
-            }
+            applyStyleToTarget(target, { fontSize: e.target.value || undefined });
+            restoreRichFocus();
           }}
         >
           {FONT_SIZES.map((s) => (
@@ -3956,7 +3975,7 @@ export function MermaidVisualEditor({
             aria-label={tx("Bold")}
             title={tx("Bold")}
             aria-pressed={isBold}
-            onClick={() => applyTextFormatAction(targetNodeIds, targetStyle, "b")}
+            onClick={() => applyTextFormatAction(target, targetStyle, "b")}
           >
             <strong>B</strong>
           </button>
@@ -3966,7 +3985,7 @@ export function MermaidVisualEditor({
             aria-label={tx("Italic")}
             title={tx("Italic")}
             aria-pressed={isItalic}
-            onClick={() => applyTextFormatAction(targetNodeIds, targetStyle, "i")}
+            onClick={() => applyTextFormatAction(target, targetStyle, "i")}
           >
             <em>I</em>
           </button>
@@ -3976,7 +3995,7 @@ export function MermaidVisualEditor({
             aria-label={tx("Underline")}
             title={tx("Underline")}
             aria-pressed={isUnderline}
-            onClick={() => applyTextFormatAction(targetNodeIds, targetStyle, "u")}
+            onClick={() => applyTextFormatAction(target, targetStyle, "u")}
           >
             <span className={styles.textUnderlineGlyph}>U</span>
           </button>
@@ -3986,7 +4005,7 @@ export function MermaidVisualEditor({
             aria-label={tx("Strikethrough")}
             title={tx("Strikethrough")}
             aria-pressed={isStrike}
-            onClick={() => applyTextFormatAction(targetNodeIds, targetStyle, "s")}
+            onClick={() => applyTextFormatAction(target, targetStyle, "s")}
           >
             <span className={styles.textStrikeGlyph}>S</span>
           </button>
@@ -4003,7 +4022,7 @@ export function MermaidVisualEditor({
               aria-label={tx(al.label)}
               title={tx(al.label)}
               aria-pressed={activeAlign === al.id}
-              onClick={() => applyStyleToNodes(targetNodeIds, { textAlign: al.id === "center" ? undefined : al.id })}
+              onClick={() => applyStyleToTarget(target, { textAlign: al.id === "center" ? undefined : al.id })}
             >
               <AlignGlyph kind={al.id === "left" ? "left" : al.id === "right" ? "right" : "centerH"} />
             </button>
@@ -4016,7 +4035,7 @@ export function MermaidVisualEditor({
   const renderInspector = (floating: boolean) => {
     if (!isVisualActive || kind.mode !== "flowchart") return null;
 
-    // Lucidchart Text Toolbar: automatically swaps in whenever editing a node's text inline!
+    // Lucidchart Text Toolbar: automatically swaps in whenever editing a node or group title inline!
     if (inlineLabel?.kind === "node") {
       const editingNode = flowchart?.nodes.find((n) => n.id === inlineLabel.id) ?? primaryNode;
       if (editingNode) {
@@ -4030,7 +4049,26 @@ export function MermaidVisualEditor({
               if (!(e.target as HTMLElement).closest("select, input")) e.preventDefault();
             }}
           >
-            {renderTextControls([editingNode.id], editingNode.style)}
+            {renderTextControls({ kind: "nodes", ids: [editingNode.id] }, editingNode.style)}
+          </div>
+        );
+      }
+    }
+
+    if (inlineLabel?.kind === "subgraph") {
+      const editingSg = flowchart?.subgraphs.find((s) => s.id === inlineLabel.id) ?? selectedSubgraph;
+      if (editingSg) {
+        return (
+          <div
+            className={clsx(styles.inspector, floating && styles.inspectorFloating)}
+            data-mermaid-text-toolbar=""
+            role="toolbar"
+            aria-label={tx("Text formatting")}
+            onMouseDown={(e) => {
+              if (!(e.target as HTMLElement).closest("select, input")) e.preventDefault();
+            }}
+          >
+            {renderTextControls({ kind: "subgraph", id: editingSg.id }, editingSg.style)}
           </div>
         );
       }
@@ -4275,7 +4313,7 @@ export function MermaidVisualEditor({
                 aria-label={tx("Text formatting")}
                 className={clsx(styles.popoverPanel, styles.popoverPanelRow, popoverPosClass)}
               >
-                {renderTextControls(activeSelectedNodeIds, primaryNode.style)}
+                {renderTextControls({ kind: "nodes", ids: activeSelectedNodeIds }, primaryNode.style)}
               </div>
             )}
           </div>
@@ -4363,7 +4401,7 @@ export function MermaidVisualEditor({
         : selectedSubgraph.style?.stroke === "none"
           ? "none"
           : "solid";
-      const toggleGroupMenu = (menu: "groupFill" | "groupBorder", triggerEl: HTMLElement) => {
+      const toggleGroupMenu = (menu: "groupFill" | "groupBorder" | "groupText", triggerEl: HTMLElement) => {
         if (activeInspectorMenu === menu) {
           setActiveInspectorMenu(null);
           return;
@@ -4539,6 +4577,39 @@ export function MermaidVisualEditor({
                     );
                   })}
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3. Group title text formatting popover (`T ▾`) */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.shapePickerTrigger,
+                activeInspectorMenu === "groupText" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Text formatting")}
+              title={tx("Text formatting")}
+              aria-expanded={activeInspectorMenu === "groupText"}
+              aria-haspopup="menu"
+              onClick={(e) => toggleGroupMenu("groupText", e.currentTarget)}
+            >
+              <span className={styles.textTriggerGlyph} aria-hidden="true">
+                T
+              </span>
+              <span className={styles.shapeCaret} aria-hidden="true">
+                ▾
+              </span>
+            </button>
+            {activeInspectorMenu === "groupText" && (
+              <div
+                role="menu"
+                aria-label={tx("Text formatting")}
+                className={clsx(styles.popoverPanel, styles.popoverPanelRow, popoverPosClass)}
+              >
+                {renderTextControls({ kind: "subgraph", id: sgId }, selectedSubgraph.style)}
               </div>
             )}
           </div>
@@ -6207,7 +6278,7 @@ export function MermaidVisualEditor({
                             const lower = e.key.toLowerCase();
                             if (lower === "b" || lower === "i" || lower === "u") {
                               e.preventDefault();
-                              applyTextFormatAction([editingNode.id], editingNode.style, lower);
+                              applyTextFormatAction({ kind: "nodes", ids: [editingNode.id] }, editingNode.style, lower);
                             }
                           }
                         }}
@@ -6217,6 +6288,7 @@ export function MermaidVisualEditor({
                 }
 
                 if (inlineLabel.kind === "subgraph") {
+                  const editingSg = flowchart?.subgraphs.find((s) => s.id === inlineLabel.id);
                   const sgg = geometry?.subgraphs.find((s) => s.id === inlineLabel.id);
                   const vb = geometry?.viewBox;
                   const foW =
@@ -6241,8 +6313,17 @@ export function MermaidVisualEditor({
                     sgg && vb && vb.height > 0
                       ? Math.max(0, Math.min(94, ((sgg.box.y + 4 - vb.y) / vb.height) * 100))
                       : inlineLabel.yPct;
+                  const groupRichStyle: CSSProperties = {
+                    fontFamily: editingSg?.style?.fontFamily || "var(--font-ui)",
+                    fontSize: editingSg?.style?.fontSize || undefined,
+                    fontWeight: editingSg?.style?.fontWeight || undefined,
+                    fontStyle: editingSg?.style?.fontStyle || undefined,
+                    textDecoration: editingSg?.style?.textDecoration || undefined,
+                    textAlign: editingSg?.style?.textAlign ?? "center",
+                    color: editingSg?.style?.color || undefined,
+                  };
                   return (
-                    <form
+                    <div
                       data-mermaid-inline-label="subgraph"
                       className={styles.inlineLabelGroupForm}
                       style={{
@@ -6250,23 +6331,48 @@ export function MermaidVisualEditor({
                         top: `${topPct}%`,
                         ...(widthPct !== undefined ? { width: `${widthPct}%` } : { minWidth: "240px" }),
                       }}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        commitInlineLabel();
-                      }}
                     >
-                      <textarea
-                        ref={inlineInputRef}
-                        className={styles.inlineLabelGroupInput}
+                      <div
+                        ref={richInputRef}
+                        role="textbox"
+                        aria-multiline="true"
                         aria-label={tx("Diagram label")}
-                        rows={1}
-                        value={inlineLabelDraft}
-                        onChange={(e) => {
-                          const nextVal = e.target.value;
+                        contentEditable
+                        suppressContentEditableWarning
+                        spellCheck={false}
+                        className={styles.inlineLabelGroupInput}
+                        style={groupRichStyle}
+                        onInput={(e) => {
+                          const nextVal = serializeRichLabelDom(e.currentTarget);
                           setInlineLabelDraft(nextVal);
                           if (inlineLabelActiveRef.current) {
                             inlineLabelActiveRef.current.draft = nextVal;
                           }
+                          syncRichSelectionState();
+                        }}
+                        onKeyUp={syncRichSelectionState}
+                        onMouseUp={syncRichSelectionState}
+                        onPaste={(e) => {
+                          e.preventDefault();
+                          const plain = e.clipboardData.getData("text/plain");
+                          if (!plain) return;
+                          const sel = window.getSelection();
+                          if (sel && sel.rangeCount > 0) {
+                            const range = sel.getRangeAt(0);
+                            range.deleteContents();
+                            const textNode = document.createTextNode(plain);
+                            range.insertNode(textNode);
+                            range.setStartAfter(textNode);
+                            range.collapse(true);
+                            sel.removeAllRanges();
+                            sel.addRange(range);
+                          }
+                          const nextVal = serializeRichLabelDom(e.currentTarget);
+                          setInlineLabelDraft(nextVal);
+                          if (inlineLabelActiveRef.current) {
+                            inlineLabelActiveRef.current.draft = nextVal;
+                          }
+                          syncRichSelectionState();
                         }}
                         onBlur={(e) => {
                           const nextFocused = e.relatedTarget as HTMLElement | null;
@@ -6278,13 +6384,23 @@ export function MermaidVisualEditor({
                           if (e.key === "Escape") {
                             e.preventDefault();
                             cancelInlineLabel();
-                          } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                            return;
+                          }
+                          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                             e.preventDefault();
                             commitInlineLabel();
+                            return;
+                          }
+                          if ((e.metaKey || e.ctrlKey) && !e.altKey && editingSg) {
+                            const lower = e.key.toLowerCase();
+                            if (lower === "b" || lower === "i" || lower === "u") {
+                              e.preventDefault();
+                              applyTextFormatAction({ kind: "subgraph", id: editingSg.id }, editingSg.style, lower);
+                            }
                           }
                         }}
                       />
-                    </form>
+                    </div>
                   );
                 }
 

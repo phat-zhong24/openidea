@@ -1138,7 +1138,7 @@ test("supports full Group UX in real Mermaid: Cmd+G group + inline rename, Group
   await page.mouse.up();
   await expect.poll(() => readMarkdownDoc(page)).toContain('"clusters":{"sg1":[');
 
-  // 3b. Resize the group wider, then double-click its header -> inline title editor matches the resized group width (not a narrow 140px box)
+  // 3b. Resize the group wider, then double-click its header -> inline title editor matches the resized group width AND shows the floating Text Formatting toolbar (color, font, size, B/I/U/S, align)
   const sgSeBox = (await overlay.locator('[data-resize-subgraph="sg1"][data-resize-handle="se"]').boundingBox())!;
   await page.mouse.move(sgSeBox.x + sgSeBox.width / 2, sgSeBox.y + sgSeBox.height / 2);
   await page.mouse.down();
@@ -1151,6 +1151,12 @@ test("supports full Group UX in real Mermaid: Cmd+G group + inline rename, Group
   await resizedHeader.dblclick();
   const groupTitleForm = visual.locator('[data-mermaid-inline-label="subgraph"]');
   await expect(groupTitleForm).toBeVisible();
+  const groupTextToolbar = visual.locator("[data-mermaid-text-toolbar]");
+  await expect(groupTextToolbar).toBeVisible();
+  await groupTextToolbar.getByRole("button", { name: "Bold", exact: true }).click();
+  await groupTextToolbar.getByRole("button", { name: "Align left", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain("font-weight:bold");
+  await expect.poll(() => readMarkdownDoc(page)).toContain("text-align:left");
   const formBox = (await groupTitleForm.boundingBox())!;
   expect(formBox.width).toBeGreaterThan(resizedHeaderBox.width * 0.85);
   await groupTitleForm.getByLabel("Diagram label").press("Escape");
