@@ -7,8 +7,10 @@ import {
   addFlowchartNode,
   addStructuredItem,
   clearMermaidLayout,
+  createFlowchartSubgraph,
   deleteFlowchartEdge,
   deleteFlowchartNodes,
+  deleteFlowchartSubgraph,
   deleteStructuredItem,
   detectMermaidDiagramKind,
   duplicateFlowchartNodes,
@@ -34,7 +36,8 @@ import {
   setFlowchartEdgeStyle,
   setFlowchartNodeShape,
   setFlowchartNodeStyle,
-  wrapNodesInSubgraph,
+  setFlowchartSubgraphStyle,
+  ungroupFlowchartSubgraph,
   writeMermaidLayout,
 } from "./mermaidVisualModel";
 
@@ -353,13 +356,13 @@ describe("flowchart parser and surgical Phase 1 & 2 rewriter", () => {
 
   it("wraps nodes in a subgraph, renames subgraphs, and moves nodes between subgraphs", () => {
     let src = "flowchart TD\n  A[Web] --> B[API]\n  B --> C[DB]";
-    src = wrapNodesInSubgraph(src, ["A", "B"], "Edge Tier");
+    src = createFlowchartSubgraph(src, { nodeIds: ["A", "B"], title: "Edge Tier" }).source;
     expect(src).toContain('subgraph sg1 ["Edge Tier"]');
     src = renameFlowchartSubgraph(src, "sg1", "Public Tier");
     expect(src).toContain('subgraph sg1 ["Public Tier"]');
 
     // Add second subgraph and move node B into it
-    src = wrapNodesInSubgraph(src, ["C"], "Data Tier");
+    src = createFlowchartSubgraph(src, { nodeIds: ["C"], title: "Data Tier" }).source;
     src = moveNodeToSubgraph(src, "B", "sg2");
     const model = parseFlowchart(src)!;
     expect(model.subgraphs.find((s) => s.id === "sg1")!.nodeIds).toEqual(["A"]);
@@ -670,5 +673,56 @@ describe("connector rewiring, reversing, and rich edge layout metadata", () => {
     // Direction change drops clusters along with pos so Dagre re-orients cleanly
     const reoriented = setFlowchartDirection(withCluster, "TD");
     expect(parseMermaidLayout(reoriented).clusters).toBeUndefined();
+  });
+
+  it("supports creating empty groups, styling groups, ungrouping while keeping nodes, deleting groups with contents, and hoisting edge-bound members out of groups", () => {
+    const base = "flowchart LR\n  A[API] --> B[DB]";
+
+    // 1. Creating an empty group allocates a starter node inside so Mermaid always renders a visible container
+    const created = createFlowchartSubgraph(base, { title: "Worker Pool", newNodeLabel: "Worker" });
+    expect(created.subgraphId).toBe("sg1");
+    expect(created.newNodeId).toBe("C");
+    expect(created.source).toContain('subgraph sg1 ["Worker Pool"]');
+    expect(created.source).toContain("C[Worker]");
+
+    // 2. Styling a group emits and parses standard Mermaid `style <sgId> ...`
+    const styled = setFlowchartSubgraphStyle(created.source, "sg1", {
+      fill: "#f0fdf4",
+      stroke: "#4ea86d",
+      strokeDasharray: "5 5",
+    });
+    expect(styled).toContain("style sg1 fill:#f0fdf4,stroke:#4ea86d,stroke-dasharray:5 5");
+    expect(parseFlowchart(styled)?.subgraphs.find((s) => s.id === "sg1")?.style).toMatchObject({
+      fill: "#f0fdf4",
+      stroke: "#4ea86d",
+      strokeDasharray: "5 5",
+    });
+
+    // 3. Ungrouping removes the outer frame, its style, and custom cluster rect while preserving child nodes
+    const withCluster = writeMermaidLayout(styled, { nodes: {}, clusters: { sg1: [20, 20, 240, 140] } });
+    const ungrouped = ungroupFlowchartSubgraph(withCluster, "sg1");
+    expect(ungrouped).not.toContain("subgraph sg1");
+    expect(ungrouped).not.toContain("style sg1");
+    expect(parseMermaidLayout(ungrouped).clusters).toBeUndefined();
+    expect(parseFlowchart(ungrouped)?.nodes.map((n) => n.id)).toEqual(["A", "B", "C"]);
+
+    // 4. Deleting a group removes both the frame and its member nodes
+    const deleted = deleteFlowchartSubgraph(withCluster, "sg1");
+    expect(deleted).not.toContain("subgraph sg1");
+    expect(deleted).not.toContain("C[Worker]");
+    expect(parseFlowchart(deleted)?.nodes.map((n) => n.id)).toEqual(["A", "B"]);
+
+    // 5. Detaching a node whose edge lives inside the group hoists the edge out while keeping the sibling inside
+    const edgeInSg = [
+      "flowchart LR",
+      '  subgraph SEQLOCK["Read-Only"]',
+      "    SHM[Shared] --> P0[Rank 0]",
+      "  end",
+    ].join("\n");
+    const detached = moveNodeToSubgraph(edgeInSg, "P0", null);
+    const parsed = parseFlowchart(detached)!;
+    expect(parsed.nodes.find((n) => n.id === "SHM")?.subgraphId).toBe("SEQLOCK");
+    expect(parsed.nodes.find((n) => n.id === "P0")?.subgraphId).toBeNull();
+    expect(parsed.edges).toHaveLength(1);
   });
 });

@@ -1098,4 +1098,88 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.doubleClick(seAfter);
     await waitFor(() => expect(view.state.doc.toString()).not.toContain('"clusters"'));
   });
+
+  it("supports intuitive Group UX: Cmd+G grouping with auto-rename, Group properties inspector (fill/border/ungroup/delete), Cmd+Shift+G ungroup, header drag to move group, and canvas Add group", async () => {
+    const doc = ["```mermaid", "flowchart LR", "  A[API] --> B[Service]", "  B --> C[Database]", "```", ""].join("\n");
+    const { view, rendered } = mountDoc(doc);
+
+    await waitFor(() => expect(rendered.container.querySelector("[data-md-mermaid-preview] svg")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+    const overlay = await waitFor(() => {
+      const el = rendered.container.querySelector<SVGSVGElement>("[data-mermaid-overlay]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    mockSvgBounds(overlay);
+    const rootEl = rendered.container.querySelector<HTMLElement>("[data-mermaid-visual-editor]")!;
+
+    // 1. Select node A & B -> press Cmd+G -> wraps into Group and immediately opens inline title editor
+    const hitA = overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!;
+    fireEvent.pointerDown(hitA, { button: 0, clientX: 80, clientY: 80 });
+    fireEvent.pointerUp(hitA, { button: 0, clientX: 80, clientY: 80 });
+    const hitB = overlay.querySelector<SVGRectElement>('[data-hit-node="B"]')!;
+    fireEvent.pointerDown(hitB, { button: 0, shiftKey: true, clientX: 220, clientY: 80 });
+    fireEvent.pointerUp(hitB, { button: 0, shiftKey: true, clientX: 220, clientY: 80 });
+
+    fireEvent.keyDown(rootEl, { key: "g", metaKey: true });
+    await waitFor(() => expect(view.state.doc.toString()).toContain('subgraph sg1 ["Group"]'));
+    const groupTitleInput = await waitFor(() => screen.getByLabelText<HTMLTextAreaElement>("Diagram label"));
+    fireEvent.change(groupTitleInput, { target: { value: "Backend Tier" } });
+    fireEvent.keyDown(groupTitleInput, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(view.state.doc.toString()).toContain('subgraph sg1 ["Backend Tier"]'));
+
+    // 2. Group properties inspector appears -> apply Green fill tint & Dashed border
+    const groupInspector = await waitFor(() => screen.getByRole("region", { name: "Group properties" }));
+    fireEvent.click(within(groupInspector).getByRole("button", { name: "Fill color" }));
+    fireEvent.click(within(groupInspector).getByRole("button", { name: "Green" }));
+    await waitFor(() => expect(view.state.doc.toString()).toContain("style sg1 fill:#f0fdf4,stroke:#4ea86d"));
+
+    fireEvent.click(within(groupInspector).getByRole("button", { name: "Border style" }));
+    fireEvent.click(within(groupInspector).getByRole("button", { name: "Dashed" }));
+    await waitFor(() => expect(view.state.doc.toString()).toContain("stroke-dasharray:5 5"));
+
+    // 3. Drag the group's header bar (+40, +30) -> moves the group and its member nodes together
+    const sgHeader = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="sg1"]')!;
+    fireEvent.pointerDown(sgHeader, { button: 0, clientX: 60, clientY: 25 });
+    fireEvent.pointerMove(overlay, { clientX: 100, clientY: 55 });
+    fireEvent.pointerUp(overlay, { clientX: 100, clientY: 55 });
+    await waitFor(() => {
+      const text = view.state.doc.toString();
+      expect(text).toContain('"clusters":{"sg1":[60,50,160,120]}');
+      expect(text).toContain('"A":[40,30]');
+    });
+
+    // 4. Press Cmd+Shift+G -> Ungroups cleanly, preserving A, B, C while removing subgraph sg1 and style sg1
+    fireEvent.keyDown(rootEl, { key: "g", metaKey: true, shiftKey: true });
+    await waitFor(() => {
+      const text = view.state.doc.toString();
+      expect(text).not.toContain("subgraph sg1");
+      expect(text).not.toContain("style sg1");
+      expect(text).toContain("A[API]");
+      expect(text).toContain("B[Service]");
+    });
+
+    // 5. Right-click empty canvas -> Add group creates a container group with a starter node inside
+    fireEvent.contextMenu(overlay, { clientX: 440, clientY: 30 });
+    const canvasMenu = await waitFor(() => screen.getByRole("menu"));
+    fireEvent.click(within(canvasMenu).getByRole("menuitem", { name: "Add group" }));
+    await waitFor(() => {
+      const text = view.state.doc.toString();
+      expect(text).toContain('subgraph sg1 ["Group"]');
+      expect(text).toContain("D[New node]");
+    });
+    const newGroupInput = await waitFor(() => screen.getByLabelText<HTMLTextAreaElement>("Diagram label"));
+    fireEvent.keyDown(newGroupInput, { key: "Escape" });
+
+    // 6. Delete selected group removes both the group and its starter node D
+    const grpInspector2 = await waitFor(() => screen.getByRole("region", { name: "Group properties" }));
+    fireEvent.click(within(grpInspector2).getByRole("button", { name: "Delete" }));
+    await waitFor(() => {
+      const text = view.state.doc.toString();
+      expect(text).not.toContain("subgraph sg1");
+      expect(text).not.toContain("D[New node]");
+      expect(text).toContain("A[API]");
+    });
+  });
 });

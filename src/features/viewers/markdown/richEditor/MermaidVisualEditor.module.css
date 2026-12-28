@@ -290,12 +290,14 @@
   stroke: transparent;
   stroke-width: 12;
   pointer-events: stroke;
+  cursor: move;
 }
 
 .subgraphTitleHit {
   fill: transparent;
   stroke: none;
   pointer-events: all;
+  cursor: move;
 }
 
 .subgraphOutline {

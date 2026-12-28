@@ -1077,3 +1077,71 @@ test("resizes Mermaid subgraph outer boxes with 8 Lucidchart handles, persists a
   await overlay.locator('[data-resize-subgraph="BOT"][data-resize-handle="se"]').dblclick();
   await expect.poll(() => readMarkdownDoc(page)).not.toContain('"clusters"');
 });
+
+test("supports full Group UX in real Mermaid: Cmd+G group + inline rename, Group fill/border styling, header drag move, Cmd+Shift+G ungroup, and canvas Add group", async ({
+  workbench: page,
+}) => {
+  const doc = [
+    "# Group UX",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A[Client] --> B[Gateway]",
+    "  B --> C[Database]",
+    "```",
+    "",
+  ].join("\n");
+
+  await openMarkdownDoc(page, doc);
+  await page.getByRole("button", { name: "Live Preview", exact: true }).click();
+
+  const visual = page.locator("[data-mermaid-visual-editor]").first();
+  await expect(visual.locator("[data-md-mermaid-preview] svg")).toBeVisible({ timeout: 15_000 });
+  await visual.hover();
+  await visual.getByRole("button", { name: "Edit", exact: true }).click();
+
+  const overlay = visual.locator("[data-mermaid-overlay]");
+  await expect(overlay).toBeVisible();
+
+  // Plain-language "Group" button in toolbar (never "Subgraph")
+  await expect(visual.getByRole("button", { name: "Group", exact: true })).toBeVisible();
+  await expect(visual.getByRole("button", { name: "Subgraph", exact: true })).toHaveCount(0);
+
+  // 1. Select A & B -> press Cmd+G -> wraps in Group and opens inline title editor
+  await overlay.locator('[data-hit-node="A"]').click();
+  await overlay.locator('[data-hit-node="B"]').click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Meta+g");
+  await expect.poll(() => readMarkdownDoc(page)).toContain('subgraph sg1 ["Group"]');
+
+  const titleInput = visual.getByLabel("Diagram label");
+  await expect(titleInput).toBeVisible();
+  await titleInput.fill("Edge Layer");
+  await titleInput.press("Meta+Enter");
+  await expect.poll(() => readMarkdownDoc(page)).toContain('subgraph sg1 ["Edge Layer"]');
+
+  // 2. Group properties inspector appears -> apply Amber tint + Dashed border
+  const groupInspector = visual.getByRole("region", { name: "Group properties" });
+  await expect(groupInspector).toBeVisible();
+  await groupInspector.getByRole("button", { name: "Fill color", exact: true }).click();
+  await groupInspector.getByRole("button", { name: "Amber", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain("style sg1 fill:#fffaf5,stroke:#d48a4c");
+  await groupInspector.getByRole("button", { name: "Border style", exact: true }).click();
+  await groupInspector.getByRole("button", { name: "Dashed", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).toContain("stroke-dasharray:5 5");
+
+  // 3. Drag the group header strip to move the whole group together
+  const sgHeader = overlay.locator('[data-hit-subgraph="sg1"]').last();
+  const headerBox = (await sgHeader.boundingBox())!;
+  await page.mouse.move(headerBox.x + headerBox.width / 2, headerBox.y + headerBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(headerBox.x + headerBox.width / 2 + 50, headerBox.y + headerBox.height / 2 + 35, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => readMarkdownDoc(page)).toContain('"clusters":{"sg1":[');
+
+  // 4. Ungroup via Group properties bar -> removes outer frame while preserving A, B, and C
+  await groupInspector.getByRole("button", { name: "Ungroup", exact: true }).click();
+  await expect.poll(() => readMarkdownDoc(page)).not.toContain("subgraph sg1");
+  await expect.poll(() => readMarkdownDoc(page)).toContain("A[Client]");
+  await expect.poll(() => readMarkdownDoc(page)).toContain("B[Gateway]");
+  await expect.poll(() => readMarkdownDoc(page)).toContain("C[Database]");
+});

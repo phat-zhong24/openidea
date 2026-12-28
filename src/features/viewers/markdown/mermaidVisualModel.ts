@@ -212,6 +212,8 @@ export interface FlowchartSubgraph {
   endLine: number;
   parentId: string | null;
   nodeIds: string[];
+  style?: FlowchartNodeStyle;
+  styleLineIndex?: number;
 }
 
 export interface FlowchartModel {
@@ -1658,7 +1660,7 @@ export function parseFlowchart(source: string): FlowchartModel | null {
       continue;
     }
 
-    // Node style: `style A fill:#...,stroke:#...`
+    // Node or subgraph style: `style A fill:#...,stroke:#...`
     const styleMatch = t.match(/^style\s+([A-Za-z0-9_-]+)\s+(.+)$/);
     if (styleMatch) {
       const targetId = styleMatch[1]!;
@@ -1667,6 +1669,12 @@ export function parseFlowchart(source: string): FlowchartModel | null {
       if (node) {
         node.style = { ...node.style, ...props };
         node.styleLineIndex = lineIndex;
+      } else {
+        const sg = subgraphs.find((s) => s.id === targetId);
+        if (sg) {
+          sg.style = { ...sg.style, ...props };
+          sg.styleLineIndex = lineIndex;
+        }
       }
       continue;
     }
@@ -2321,25 +2329,187 @@ export function duplicateFlowchartNodes(
   return { source: current, newIds };
 }
 
-export function wrapNodesInSubgraph(source: string, nodeIds: readonly string[], title = "Group"): string {
+export function createFlowchartSubgraph(
+  source: string,
+  options?: {
+    nodeIds?: readonly string[];
+    title?: string;
+    newNodeLabel?: string;
+    style?: FlowchartNodeStyle;
+  },
+): { source: string; subgraphId: string; newNodeId?: string } {
   const model = parseFlowchart(source);
-  if (!model || nodeIds.length === 0) return source;
+  if (!model) return { source, subgraphId: "" };
   const existingSgIds = new Set(model.subgraphs.map((s) => s.id));
   let n = 1;
   while (existingSgIds.has(`sg${n}`)) n++;
   const sgId = `sg${n}`;
-  const safeTitle = title.trim() || "Group";
+  const safeTitle = (options?.title ?? "Group").trim() || "Group";
   const lines = source.split("\n");
   const indent = detectIndent(lines, model.headerLineIndex);
-  const members = nodeIds.filter((id) => model.nodes.some((node) => node.id === id));
-  if (members.length === 0) return source;
+  const members = (options?.nodeIds ?? []).filter((id) => model.nodes.some((node) => node.id === id));
 
-  const block = [
-    `${indent}subgraph ${sgId} ["${safeTitle.replace(/"/g, '\\"')}"]`,
-    ...members.map((id) => `${indent}  ${id}`),
-    `${indent}end`,
-  ];
-  return insertBeforeFooter(lines, block).join("\n");
+  let newNodeId: string | undefined;
+  let bodyLines: string[];
+  if (members.length > 0) {
+    bodyLines = members.map((id) => `${indent}  ${id}`);
+  } else {
+    const existingNodes = new Set(model.nodes.map((node) => node.id));
+    newNodeId = nextNodeId(existingNodes);
+    const label = options?.newNodeLabel ?? "New node";
+    bodyLines = [`${indent}  ${formatFlowchartNodeToken(newNodeId, label, "rect")}`];
+  }
+
+  const block = [`${indent}subgraph ${sgId} ["${safeTitle.replace(/"/g, '\\"')}"]`, ...bodyLines, `${indent}end`];
+  if (options?.style) {
+    const serialized = serializeStyleProps(options.style);
+    if (serialized) block.push(`${indent}style ${sgId} ${serialized}`);
+  }
+  return {
+    source: insertBeforeFooter(lines, block).join("\n"),
+    subgraphId: sgId,
+    ...(newNodeId ? { newNodeId } : {}),
+  };
+}
+
+export function setFlowchartSubgraphStyle(
+  source: string,
+  subgraphId: string,
+  stylePatch: Partial<FlowchartNodeStyle> | null,
+): string {
+  const model = parseFlowchart(source);
+  if (!model) return source;
+  const sg = model.subgraphs.find((s) => s.id === subgraphId);
+  if (!sg) return source;
+  const lines = source.split("\n");
+  const indent = detectIndent(lines, model.headerLineIndex);
+
+  if (stylePatch === null) {
+    if (sg.styleLineIndex !== undefined) lines.splice(sg.styleLineIndex, 1);
+    return lines.join("\n");
+  }
+
+  const merged: FlowchartNodeStyle = { ...(sg.style ?? {}) };
+  for (const [k, v] of Object.entries(stylePatch) as Array<[keyof FlowchartNodeStyle, string | undefined]>) {
+    if (!v) {
+      delete merged[k];
+    } else if (k === "textAlign") {
+      if (v === "left" || v === "center" || v === "right") merged.textAlign = v;
+    } else {
+      merged[k] = v;
+    }
+  }
+  const serialized = serializeStyleProps(merged);
+  if (!serialized) {
+    if (sg.styleLineIndex !== undefined) lines.splice(sg.styleLineIndex, 1);
+    return lines.join("\n");
+  }
+
+  const styleLine = `${indent}style ${subgraphId} ${serialized}`;
+  if (sg.styleLineIndex !== undefined) {
+    const lead = lines[sg.styleLineIndex]!.match(/^(\s*)/)?.[1] ?? indent;
+    lines[sg.styleLineIndex] = `${lead}style ${subgraphId} ${serialized}`;
+    return lines.join("\n");
+  }
+  return insertBeforeFooter(lines, [styleLine]).join("\n");
+}
+
+export function ungroupFlowchartSubgraph(source: string, subgraphId: string): string {
+  const model = parseFlowchart(source);
+  if (!model) return source;
+  const sg = model.subgraphs.find((s) => s.id === subgraphId);
+  if (!sg) return source;
+
+  const lines = source.split("\n");
+  const outerLead = lines[sg.startLine]!.match(/^(\s*)/)?.[1] ?? "";
+  // Determine the single extra indentation level inside the subgraph so inner lines unindent cleanly.
+  let innerExtra = "  ";
+  for (let i = sg.startLine + 1; i < sg.endLine; i++) {
+    const raw = lines[i]!;
+    if (!raw.trim()) continue;
+    const lead = raw.match(/^(\s*)/)?.[1] ?? "";
+    if (lead.length > outerLead.length && lead.startsWith(outerLead)) {
+      innerExtra = lead.slice(outerLead.length);
+      break;
+    }
+  }
+
+  const removeLines = new Set<number>([sg.startLine, sg.endLine]);
+  if (sg.styleLineIndex !== undefined) removeLines.add(sg.styleLineIndex);
+
+  const nextLines: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (removeLines.has(i)) continue;
+    let line = lines[i]!;
+    if (i > sg.startLine && i < sg.endLine && innerExtra && line.startsWith(outerLead + innerExtra)) {
+      line = outerLead + line.slice(outerLead.length + innerExtra.length);
+    }
+    nextLines.push(line);
+  }
+
+  const ungrouped = nextLines.join("\n");
+  const layout = parseMermaidLayout(ungrouped);
+  if (layout.clusters?.[subgraphId]) {
+    const nextClusters = { ...layout.clusters };
+    delete nextClusters[subgraphId];
+    return writeMermaidLayout(ungrouped, {
+      ...layout,
+      ...(Object.keys(nextClusters).length > 0 ? { clusters: nextClusters } : { clusters: undefined }),
+    });
+  }
+  return ungrouped;
+}
+
+export function deleteFlowchartSubgraph(source: string, subgraphId: string): string {
+  const model = parseFlowchart(source);
+  if (!model) return source;
+  const sg = model.subgraphs.find((s) => s.id === subgraphId);
+  if (!sg) return source;
+
+  // Collect this subgraph and any nested descendant subgraphs + their member nodes.
+  const targetSgs = new Set<string>([subgraphId]);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const candidate of model.subgraphs) {
+      if (candidate.parentId && targetSgs.has(candidate.parentId) && !targetSgs.has(candidate.id)) {
+        targetSgs.add(candidate.id);
+        expanded = true;
+      }
+    }
+  }
+  const memberIds = model.nodes.filter((n) => n.subgraphId && targetSgs.has(n.subgraphId)).map((n) => n.id);
+
+  let current = memberIds.length > 0 ? deleteFlowchartNodes(source, memberIds) : source;
+  const reParsed = parseFlowchart(current);
+  const reSg = reParsed?.subgraphs.find((s) => s.id === subgraphId);
+  if (reSg) {
+    const lines = current.split("\n");
+    const styleLineIndices = new Set<number>();
+    for (const s of reParsed!.subgraphs) {
+      if (targetSgs.has(s.id) && s.styleLineIndex !== undefined) styleLineIndices.add(s.styleLineIndex);
+    }
+    const nextLines: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (i >= reSg.startLine && i <= reSg.endLine) continue;
+      if (styleLineIndices.has(i)) continue;
+      nextLines.push(lines[i]!);
+    }
+    current = nextLines.join("\n");
+  }
+
+  const layout = parseMermaidLayout(current);
+  if (layout.clusters) {
+    const nextClusters: Record<string, [number, number, number, number]> = {};
+    for (const [id, rect] of Object.entries(layout.clusters)) {
+      if (!targetSgs.has(id)) nextClusters[id] = rect;
+    }
+    return writeMermaidLayout(current, {
+      ...layout,
+      ...(Object.keys(nextClusters).length > 0 ? { clusters: nextClusters } : { clusters: undefined }),
+    });
+  }
+  return current;
 }
 
 export function moveNodeToSubgraph(source: string, nodeId: string, targetSubgraphId: string | null): string {
@@ -2349,39 +2519,89 @@ export function moveNodeToSubgraph(source: string, nodeId: string, targetSubgrap
   if (!node || node.subgraphId === targetSubgraphId) return source;
 
   const lines = source.split("\n");
-  // Remove any standalone membership reference inside the old subgraph.
+  const rootIndent = detectIndent(lines, model.headerLineIndex);
+  let hoistedToken: string | null = null;
+  const hoistedEdgeLines: string[] = [];
+
+  // Remove standalone references and hoist edges referencing `nodeId` out of the old subgraph so Mermaid
+  // actually detaches `nodeId` from `oldSg`.
   if (node.subgraphId) {
     const oldSg = model.subgraphs.find((s) => s.id === node.subgraphId);
     if (oldSg) {
+      const sgIndent = `${lines[oldSg.startLine]!.match(/^(\s*)/)?.[1] ?? "  "}  `;
+      const keepMembersInOld = new Set<string>();
+      const removeIndices = new Set<number>();
+
       for (let i = oldSg.startLine + 1; i < oldSg.endLine; i++) {
-        const trimmed = stripInlineComment(lines[i]!).replace(/;\s*$/, "").trim();
+        const raw = lines[i]!;
+        const trimmed = stripInlineComment(raw).replace(/;\s*$/, "").trim();
+        if (!trimmed || trimmed.startsWith("%%")) continue;
         const tok = readNodeTokenAt(trimmed, 0);
-        if (tok && tok.id === nodeId && trimmed.slice(tok.endCol).trim() === "") {
-          // If it held the explicit label/shape, hoist it outside before removing.
-          const hoisted = tok.explicitShape ? formatFlowchartNodeToken(node.id, node.label, node.shape) : null;
-          lines.splice(i, 1);
-          if (hoisted && targetSubgraphId === null) {
-            const indent = detectIndent(lines, model.headerLineIndex);
-            return insertBeforeFooter(lines, [`${indent}${hoisted}`]).join("\n");
+        if (!tok) continue;
+        const afterFirst = trimmed.slice(tok.endCol).trim();
+        if (afterFirst === "") {
+          if (tok.id === nodeId) {
+            if (tok.explicitShape) hoistedToken = formatFlowchartNodeToken(node.id, node.label, node.shape);
+            removeIndices.add(i);
           }
-          break;
+          continue;
+        }
+        // Check whether this edge line inside oldSg mentions `nodeId`.
+        const lineEdges = model.edges.filter((ed) => ed.lineIndex === i);
+        if (lineEdges.some((ed) => ed.from === nodeId || ed.to === nodeId)) {
+          removeIndices.add(i);
+          hoistedEdgeLines.push(`${rootIndent}${trimmed}`);
+          for (const ed of lineEdges) {
+            if (ed.from !== nodeId) keepMembersInOld.add(ed.from);
+            if (ed.to !== nodeId) keepMembersInOld.add(ed.to);
+          }
+        }
+      }
+
+      if (removeIndices.size > 0) {
+        // Ensure sibling endpoints from hoisted edges remain members of oldSg.
+        const remainingOldText = lines
+          .filter((_, idx) => idx > oldSg.startLine && idx < oldSg.endLine && !removeIndices.has(idx))
+          .join("\n");
+        const preserveLines: string[] = [];
+        for (const otherId of keepMembersInOld) {
+          const otherRe = new RegExp(`\\b${otherId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+          if (!otherRe.test(remainingOldText)) {
+            preserveLines.push(`${sgIndent}${otherId}`);
+          }
+        }
+        // Splice out removed indices from bottom to top, inserting preserveLines before oldSg's `end`.
+        const sortedRemove = [...removeIndices].sort((a, b) => b - a);
+        for (const idx of sortedRemove) lines.splice(idx, 1);
+        if (preserveLines.length > 0) {
+          const newEnd = oldSg.endLine - sortedRemove.length;
+          lines.splice(newEnd, 0, ...preserveLines);
         }
       }
     }
   }
 
-  if (targetSubgraphId === null) return lines.join("\n");
+  let nextLines = lines;
+  if (hoistedEdgeLines.length > 0) {
+    nextLines = insertBeforeFooter(nextLines, hoistedEdgeLines);
+  }
 
-  const reParsed = parseFlowchart(lines.join("\n"));
+  if (targetSubgraphId === null) {
+    if (hoistedToken) {
+      nextLines = insertBeforeFooter(nextLines, [`${rootIndent}${hoistedToken}`]);
+    }
+    return nextLines.join("\n");
+  }
+
+  const reParsed = parseFlowchart(nextLines.join("\n"));
   const targetSg = reParsed?.subgraphs.find((s) => s.id === targetSubgraphId);
-  if (!targetSg) return lines.join("\n");
-  const sgIndent = `${lines[targetSg.startLine]!.match(/^(\s*)/)?.[1] ?? "  "}  `;
+  if (!targetSg) return nextLines.join("\n");
+  const sgIndent = `${nextLines[targetSg.startLine]!.match(/^(\s*)/)?.[1] ?? "  "}  `;
+  const formattedFull = formatFlowchartNodeToken(node.id, node.label, node.shape);
   const token =
-    node.subgraphId && !lines.some((l) => l.includes(formatFlowchartNodeToken(node.id, node.label, node.shape)))
-      ? formatFlowchartNodeToken(node.id, node.label, node.shape)
-      : node.id;
-  lines.splice(targetSg.endLine, 0, `${sgIndent}${token}`);
-  return lines.join("\n");
+    hoistedToken ?? (node.subgraphId && !nextLines.some((l) => l.includes(formattedFull)) ? formattedFull : node.id);
+  nextLines.splice(targetSg.endLine, 0, `${sgIndent}${token}`);
+  return nextLines.join("\n");
 }
 
 export function renameFlowchartSubgraph(source: string, subgraphId: string, newTitle: string): string {

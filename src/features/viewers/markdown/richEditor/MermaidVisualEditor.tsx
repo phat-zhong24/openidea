@@ -31,6 +31,7 @@ import {
 import { createPortal } from "react-dom";
 import clsx from "clsx";
 import { tx } from "@/platform/i18n";
+import { registerKeyClaim } from "@/platform/keymap";
 import { Icon } from "@/ui";
 import {
   applyMermaidLayoutToSvg,
@@ -79,8 +80,10 @@ import {
   addFlowchartNode,
   addStructuredItem,
   clearMermaidLayout,
+  createFlowchartSubgraph,
   deleteFlowchartEdge,
   deleteFlowchartNodes,
+  deleteFlowchartSubgraph,
   deleteStructuredItem,
   detectMermaidDiagramKind,
   duplicateFlowchartNodes,
@@ -105,13 +108,15 @@ import {
   setFlowchartEdgeStyle,
   setFlowchartNodeShape,
   setFlowchartNodeStyle,
-  wrapNodesInSubgraph,
+  setFlowchartSubgraphStyle,
+  ungroupFlowchartSubgraph,
   writeMermaidLayout,
   type EdgePortSide,
   type EdgeRouteStyle,
   type FlowchartDirection,
   type FlowchartEdgeArrowhead,
   type FlowchartEdgeLineStyle,
+  type FlowchartModel,
   type FlowchartNodeShape,
   type FlowchartNodeStyle,
   type FlowchartTextAlign,
@@ -149,6 +154,17 @@ const NODE_COLOR_PRESETS: readonly ColorPreset[] = [
   { id: "rose", label: "Rose", fill: "#ffe4e6", stroke: "#e11d48", color: "#881337" },
   { id: "purple", label: "Purple", fill: "#f3e8ff", stroke: "#9333ea", color: "#581c87" },
   { id: "slate", label: "Slate", fill: "#f1f5f9", stroke: "#475569", color: "#0f172a" },
+];
+
+/** Soft container tints for Group (subgraph) frames. */
+const GROUP_COLOR_PRESETS: readonly ColorPreset[] = [
+  { id: "default", label: "Default color" },
+  { id: "amber", label: "Amber", fill: "#fffaf5", stroke: "#d48a4c", color: "#1f2328" },
+  { id: "green", label: "Green", fill: "#f0fdf4", stroke: "#4ea86d", color: "#1f2328" },
+  { id: "blue", label: "Blue", fill: "#eef4f9", stroke: "#4e79a7", color: "#1f2328" },
+  { id: "rose", label: "Rose", fill: "#fef2f2", stroke: "#dc2626", color: "#1f2328" },
+  { id: "purple", label: "Purple", fill: "#f5f3ff", stroke: "#7c3aed", color: "#1f2328" },
+  { id: "slate", label: "Slate", fill: "#f8fafc", stroke: "#64748b", color: "#1f2328" },
 ];
 
 const EDGE_COLOR_PRESETS: readonly { id: string; label: string; stroke?: string }[] = [
@@ -438,6 +454,71 @@ function buildResizedSubgraphLayout(
     ...(initialLayout.size ? { size: { ...initialLayout.size } } : {}),
     clusters: { ...(initialLayout.clusters ?? {}), [subgraphId]: rect },
     ...(initialLayout.edges ? { edges: { ...initialLayout.edges } } : {}),
+  };
+}
+
+function collectSubgraphMemberIds(model: FlowchartModel | null, subgraphId: string): string[] {
+  if (!model) return [];
+  const targetSgs = new Set<string>([subgraphId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const sg of model.subgraphs) {
+      if (sg.parentId && targetSgs.has(sg.parentId) && !targetSgs.has(sg.id)) {
+        targetSgs.add(sg.id);
+        grew = true;
+      }
+    }
+  }
+  return model.nodes.filter((n) => n.subgraphId && targetSgs.has(n.subgraphId)).map((n) => n.id);
+}
+
+function buildMovedSubgraphLayout(
+  initialLayout: ReturnType<typeof parseMermaidLayout>,
+  subgraphId: string,
+  startBox: SvgRect,
+  memberNodeIds: readonly string[],
+  internalEdgeIndices: readonly number[],
+  dx: number,
+  dy: number,
+): ReturnType<typeof parseMermaidLayout> {
+  const nextNodes = { ...initialLayout.nodes };
+  const nextPos = initialLayout.pos ? { ...initialLayout.pos } : undefined;
+  for (const id of memberNodeIds) {
+    if (nextPos?.[id]) {
+      const prev = initialLayout.pos![id]!;
+      nextPos[id] = [Math.round(prev[0] + dx), Math.round(prev[1] + dy)];
+    } else {
+      const prev = initialLayout.nodes[id] ?? [0, 0];
+      nextNodes[id] = [Math.round(prev[0] + dx), Math.round(prev[1] + dy)];
+    }
+  }
+  const nextEdges = initialLayout.edges ? { ...initialLayout.edges } : undefined;
+  if (nextEdges) {
+    for (const idx of internalEdgeIndices) {
+      const norm = normalizeEdgeLayout(initialLayout.edges?.[String(idx)]);
+      if (norm?.bend) {
+        nextEdges[String(idx)] = {
+          ...norm,
+          bend: [Math.round(norm.bend[0] + dx), Math.round(norm.bend[1] + dy)],
+        };
+      }
+    }
+  }
+  return {
+    nodes: nextNodes,
+    ...(nextPos ? { pos: nextPos } : {}),
+    ...(initialLayout.size ? { size: { ...initialLayout.size } } : {}),
+    clusters: {
+      ...(initialLayout.clusters ?? {}),
+      [subgraphId]: [
+        Math.round(startBox.x + dx),
+        Math.round(startBox.y + dy),
+        Math.round(startBox.width),
+        Math.round(startBox.height),
+      ],
+    },
+    ...(nextEdges ? { edges: nextEdges } : {}),
   };
 }
 
@@ -1170,6 +1251,19 @@ type DragSession =
       lastBox: SvgRect;
     }
   | {
+      kind: "moveSubgraph";
+      subgraphId: string;
+      memberNodeIds: string[];
+      internalEdgeIndices: number[];
+      startSvg: SvgPoint;
+      startBox: SvgRect;
+      initialLayout: ReturnType<typeof parseMermaidLayout>;
+      baseGeometry: SvgDiagramGeometry;
+      moved: boolean;
+      lastDx: number;
+      lastDy: number;
+    }
+  | {
       kind: "connect";
       fromId: string;
       fromPort?: EdgePortSide;
@@ -1401,7 +1495,17 @@ export function MermaidVisualEditor({
   });
   const [shapePrompt, setShapePrompt] = useState<ShapePromptState | null>(null);
   const [activeInspectorMenu, setActiveInspectorMenu] = useState<
-    "shape" | "fill" | "border" | "text" | "edgeRoute" | "edgeColor" | "edgeStyle" | "edgeArrow" | null
+    | "shape"
+    | "fill"
+    | "border"
+    | "text"
+    | "edgeRoute"
+    | "edgeColor"
+    | "edgeStyle"
+    | "edgeArrow"
+    | "groupFill"
+    | "groupBorder"
+    | null
   >(null);
   const [inspectorMenuPlacement, setInspectorMenuPlacement] = useState<"down" | "up">("down");
   const [activeRailFlyout, setActiveRailFlyout] = useState<"shapes" | "line" | null>(null);
@@ -1416,7 +1520,7 @@ export function MermaidVisualEditor({
     size: [number, number];
   } | null>(null);
   const [activeDragKind, setActiveDragKind] = useState<
-    "moveNodes" | "bendEdge" | "resizeNode" | "resizeSubgraph" | null
+    "moveNodes" | "moveSubgraph" | "bendEdge" | "resizeNode" | "resizeSubgraph" | null
   >(null);
   const [connectPreview, setConnectPreview] = useState<{ from: SvgPoint; to: SvgPoint } | null>(null);
   const [duplicateGhosts, setDuplicateGhosts] = useState<Array<{ id: string; box: SvgRect }>>([]);
@@ -1471,6 +1575,21 @@ export function MermaidVisualEditor({
     if (!isVisualActive) return;
     focusCanvasRoot();
   }, [expanded, focusCanvasRoot, inlineEditing, isVisualActive]);
+
+  // Claim canvas shortcuts (⌘G Group, ⇧⌘G Ungroup, ⌘D Duplicate) while focus is inside the visual editor
+  // so global IDE keybindings like `find.next` (⌘G) don't swallow them before `handleKeyDown` runs.
+  useEffect(() => {
+    if (!isVisualActive || kind.mode !== "flowchart") return;
+    return registerKeyClaim((event) => {
+      const target = event.target instanceof Node ? event.target : null;
+      if (!target) return false;
+      const root = expanded ? expandedDialogRef.current : expandedCloseFocusRef.current;
+      if (!root?.contains(target)) return false;
+      if (!(event.metaKey || event.ctrlKey)) return false;
+      const key = event.key.toLowerCase();
+      return key === "g" || key === "d";
+    });
+  }, [expanded, isVisualActive, kind.mode]);
 
   const getActiveSvg = useCallback((): SVGSVGElement | null => {
     const host = expanded ? expandedSvgHostRef.current : inlineSvgHostRef.current;
@@ -1735,19 +1854,31 @@ export function MermaidVisualEditor({
   );
 
   const openInlineLabelForSubgraph = useCallback(
-    (subgraphId: string) => {
-      const sg = flowchart?.subgraphs.find((s) => s.id === subgraphId);
+    (
+      subgraphId: string,
+      opts?: { point?: SvgPoint; seedDraft?: string; selectAll?: boolean; sourceOverride?: string },
+    ) => {
+      const model = opts?.sourceOverride ? parseFlowchart(opts.sourceOverride) : flowchart;
+      const sg = model?.subgraphs.find((s) => s.id === subgraphId);
       const sgg = geometry?.subgraphs.find((s) => s.id === subgraphId);
+      const anchorPt = opts?.point ?? (sgg ? { x: sgg.box.cx, y: sgg.box.y + 12 } : null);
       const xPct =
-        sgg && geometry && geometry.viewBox.width > 0
-          ? ((sgg.box.cx - geometry.viewBox.x) / geometry.viewBox.width) * 100
+        anchorPt && geometry && geometry.viewBox.width > 0
+          ? clampPct(((anchorPt.x - geometry.viewBox.x) / geometry.viewBox.width) * 100)
           : 50;
       const yPct =
-        sgg && geometry && geometry.viewBox.height > 0
-          ? ((sgg.box.y + 12 - geometry.viewBox.y) / geometry.viewBox.height) * 100
+        anchorPt && geometry && geometry.viewBox.height > 0
+          ? clampPct(((anchorPt.y - geometry.viewBox.y) / geometry.viewBox.height) * 100)
           : 20;
-      const initial = mermaidLabelToEditableText(sg?.title ?? subgraphId);
-      const nextTarget: InlineLabelTarget = { kind: "subgraph", id: subgraphId, xPct, yPct, initial };
+      const initial = opts?.seedDraft ?? mermaidLabelToEditableText(sg?.title ?? subgraphId);
+      const nextTarget: InlineLabelTarget = {
+        kind: "subgraph",
+        id: subgraphId,
+        xPct,
+        yPct,
+        initial,
+        selectAll: opts?.selectAll,
+      };
       inlineLabelActiveRef.current = { target: nextTarget, draft: initial };
       setInlineLabel(nextTarget);
       setInlineLabelDraft(initial);
@@ -2072,13 +2203,29 @@ export function MermaidVisualEditor({
       } else if (activeSelectedEdgeIndex !== null) {
         commitSource(pinCurrentNodePositions(deleteFlowchartEdge(source, activeSelectedEdgeIndex), geometry));
         setSelectedEdgeIndex(null);
+      } else if (activeSelectedSubgraphId) {
+        const memberCount = collectSubgraphMemberIds(flowchart, activeSelectedSubgraphId).length;
+        const deleted = deleteFlowchartSubgraph(source, activeSelectedSubgraphId);
+        const remainingCount = (geometry?.nodes.length ?? 0) - memberCount;
+        commitSource(remainingCount > 0 ? pinCurrentNodePositions(deleted, geometry) : deleted);
+        setSelectedSubgraphId(null);
       }
     } else if (kind.mode === "structured" && selectedItemId) {
       commitSource(deleteStructuredItem(source, selectedItemId));
       setSelectedItemId(null);
       setEditingItem(false);
     }
-  }, [activeSelectedEdgeIndex, activeSelectedNodeIds, commitSource, geometry, kind.mode, selectedItemId, source]);
+  }, [
+    activeSelectedEdgeIndex,
+    activeSelectedNodeIds,
+    activeSelectedSubgraphId,
+    commitSource,
+    flowchart,
+    geometry,
+    kind.mode,
+    selectedItemId,
+    source,
+  ]);
 
   const handleDuplicateSelection = useCallback(() => {
     if (kind.mode !== "flowchart" || activeSelectedNodeIds.length === 0) return;
@@ -2198,12 +2345,106 @@ export function MermaidVisualEditor({
     setPan({ x: 0, y: 0 });
   }, [geometry?.viewBox, getActiveSvg, zoom]);
 
-  const handleWrapSubgraph = useCallback(() => {
-    if (kind.mode !== "flowchart" || !flowchart) return;
-    const ids = activeSelectedNodeIds.length > 0 ? activeSelectedNodeIds : flowchart.nodes.slice(0, 1).map((n) => n.id);
-    if (ids.length === 0) return;
-    commitSource(wrapNodesInSubgraph(source, ids, tx("Group")));
-  }, [activeSelectedNodeIds, commitSource, flowchart, kind.mode, source]);
+  const handleAddGroup = useCallback(
+    (opts?: { atPoint?: SvgPoint; autoEdit?: boolean }) => {
+      if (kind.mode !== "flowchart" || !flowchart) return;
+      const {
+        source: created,
+        subgraphId,
+        newNodeId,
+      } = createFlowchartSubgraph(source, {
+        title: tx("Group"),
+        newNodeLabel: tx("New node"),
+      });
+      if (!subgraphId) return;
+      let nextSource = created;
+      let titlePoint = opts?.atPoint;
+      if (newNodeId && opts?.atPoint && geometry) {
+        nextSource = pinCurrentNodePositions(created, geometry, {
+          [newNodeId]: [opts.atPoint.x, opts.atPoint.y + 18],
+        });
+        titlePoint = { x: opts.atPoint.x, y: opts.atPoint.y - 24 };
+      } else if (newNodeId && hasMermaidLayout(source) && geometry && geometry.nodes.length > 0) {
+        const refNode = geometry.nodes.reduce((best, n) =>
+          n.box.x + n.box.width > best.box.x + best.box.width ? n : best,
+        );
+        const preview = computeQuickAddPreview(refNode, "e", geometry.nodes);
+        nextSource = pinCurrentNodePositions(created, geometry, {
+          [newNodeId]: [preview.box.cx, preview.box.cy],
+        });
+        titlePoint = { x: preview.box.cx, y: preview.box.y - 20 };
+      }
+      commitSource(nextSource);
+      setSelectedSubgraphId(subgraphId);
+      setSelectedNodeIds([]);
+      setSelectedEdgeIndex(null);
+      if (opts?.autoEdit !== false) {
+        openInlineLabelForSubgraph(subgraphId, {
+          ...(titlePoint ? { point: titlePoint } : {}),
+          sourceOverride: nextSource,
+          selectAll: true,
+        });
+      }
+    },
+    [commitSource, flowchart, geometry, kind.mode, openInlineLabelForSubgraph, source],
+  );
+
+  const handleGroupSelection = useCallback(
+    (opts?: { autoEdit?: boolean }) => {
+      if (kind.mode !== "flowchart" || !flowchart) return;
+      if (activeSelectedNodeIds.length === 0) {
+        handleAddGroup({ autoEdit: opts?.autoEdit ?? true });
+        return;
+      }
+      const { source: wrapped, subgraphId } = createFlowchartSubgraph(source, {
+        nodeIds: activeSelectedNodeIds,
+        title: tx("Group"),
+      });
+      if (!subgraphId) return;
+      const nextSource = hasMermaidLayout(source) && geometry ? pinCurrentNodePositions(wrapped, geometry) : wrapped;
+      commitSource(nextSource);
+      setSelectedSubgraphId(subgraphId);
+      setSelectedNodeIds([]);
+      setSelectedEdgeIndex(null);
+      if (opts?.autoEdit) {
+        const memberBoxes = geometry?.nodes.filter((n) => activeSelectedNodeIds.includes(n.id)).map((n) => n.box) ?? [];
+        const point =
+          memberBoxes.length > 0
+            ? {
+                x: (Math.min(...memberBoxes.map((b) => b.x)) + Math.max(...memberBoxes.map((b) => b.x + b.width))) / 2,
+                y: Math.min(...memberBoxes.map((b) => b.y)) - 16,
+              }
+            : undefined;
+        openInlineLabelForSubgraph(subgraphId, {
+          ...(point ? { point } : {}),
+          sourceOverride: nextSource,
+          selectAll: true,
+        });
+      }
+    },
+    [
+      activeSelectedNodeIds,
+      commitSource,
+      flowchart,
+      geometry,
+      handleAddGroup,
+      kind.mode,
+      openInlineLabelForSubgraph,
+      source,
+    ],
+  );
+
+  const handleUngroupSubgraph = useCallback(
+    (subgraphId: string) => {
+      if (kind.mode !== "flowchart") return;
+      const ungrouped = ungroupFlowchartSubgraph(source, subgraphId);
+      const nextSource =
+        hasMermaidLayout(source) && geometry ? pinCurrentNodePositions(ungrouped, geometry) : ungrouped;
+      commitSource(nextSource);
+      setSelectedSubgraphId((prev) => (prev === subgraphId ? null : prev));
+    },
+    [commitSource, geometry, kind.mode, source],
+  );
 
   const handleResetAutoLayout = useCallback(() => {
     commitSource(clearMermaidLayout(source));
@@ -2249,6 +2490,26 @@ export function MermaidVisualEditor({
           e.stopPropagation();
           handleCopySelection();
           return;
+        }
+        if (lower === "g" && isVisualActive && kind.mode === "flowchart" && flowchart) {
+          if (e.shiftKey) {
+            const targetSg =
+              activeSelectedSubgraphId ??
+              (activeSelectedNodeIds.length > 0
+                ? (flowchart.nodes.find((n) => n.id === activeSelectedNodeIds[0])?.subgraphId ?? null)
+                : null);
+            if (targetSg) {
+              e.preventDefault();
+              e.stopPropagation();
+              handleUngroupSubgraph(targetSg);
+              return;
+            }
+          } else if (activeSelectedNodeIds.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            handleGroupSelection({ autoEdit: true });
+            return;
+          }
         }
         if (lower === "v" && isVisualActive && kind.mode === "flowchart" && clipboardRef.current) {
           e.preventDefault();
@@ -2325,13 +2586,18 @@ export function MermaidVisualEditor({
       if ((e.key === "Backspace" || e.key === "Delete") && isVisualActive) {
         e.preventDefault();
         e.stopPropagation();
-        if (selectedNodeIds.length > 0 || selectedEdgeIndex !== null || selectedItemId) {
+        if (
+          selectedNodeIds.length > 0 ||
+          selectedEdgeIndex !== null ||
+          activeSelectedSubgraphId !== null ||
+          selectedItemId
+        ) {
           handleDeleteSelection();
         }
         return;
       }
 
-      // Lucidchart Type-to-Edit: typing a printable character while 1 node or 1 edge is selected edits its label immediately;
+      // Lucidchart Type-to-Edit: typing a printable character while 1 node, 1 edge, or 1 group is selected edits its label immediately;
       // otherwise absorb printable keys so typing in diagram edit mode never leaks into the surrounding Markdown editor.
       if (isVisualActive && !inlineLabel && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1) {
         e.preventDefault();
@@ -2343,6 +2609,10 @@ export function MermaidVisualEditor({
           }
           if (activeSelectedEdgeIndex !== null) {
             openInlineLabelForEdge(activeSelectedEdgeIndex, { seedDraft: e.key, selectAll: false });
+            return;
+          }
+          if (activeSelectedSubgraphId) {
+            openInlineLabelForSubgraph(activeSelectedSubgraphId, { seedDraft: e.key, selectAll: false });
           }
         }
       }
@@ -2352,6 +2622,7 @@ export function MermaidVisualEditor({
       activeRailFlyout,
       activeSelectedEdgeIndex,
       activeSelectedNodeIds,
+      activeSelectedSubgraphId,
       cancelInlineLabel,
       contextMenu,
       expanded,
@@ -2359,8 +2630,10 @@ export function MermaidVisualEditor({
       handleCopySelection,
       handleDeleteSelection,
       handleDuplicateSelection,
+      handleGroupSelection,
       handleNudgeSelectedNodes,
       handlePasteNodes,
+      handleUngroupSubgraph,
       inlineEditing,
       inlineLabel,
       isVisualActive,
@@ -2369,6 +2642,7 @@ export function MermaidVisualEditor({
       onUndo,
       openInlineLabelForEdge,
       openInlineLabelForNode,
+      openInlineLabelForSubgraph,
       selectedEdgeIndex,
       selectedItemId,
       selectedNodeIds.length,
@@ -2616,7 +2890,7 @@ export function MermaidVisualEditor({
         }
       }
 
-      // 6. Subgraph border / header click -> select subgraph outer box to show its 8 resize handles
+      // 6. Group border / header click or drag -> select group (8 resize handles) and drag header/border to move group + members together
       const hitSubgraphId = target.getAttribute("data-hit-subgraph");
       if (hitSubgraphId) {
         e.preventDefault();
@@ -2624,6 +2898,27 @@ export function MermaidVisualEditor({
         setSelectedSubgraphId(hitSubgraphId);
         setSelectedNodeIds([]);
         setSelectedEdgeIndex(null);
+        const sgGeom = geometry.subgraphs.find((sg) => sg.id === hitSubgraphId);
+        if (sgGeom) {
+          const memberNodeIds = collectSubgraphMemberIds(flowchart, hitSubgraphId);
+          const memberSet = new Set(memberNodeIds);
+          const internalEdgeIndices = (flowchart?.edges ?? [])
+            .filter((ed) => memberSet.has(ed.from) && memberSet.has(ed.to))
+            .map((ed) => ed.index);
+          dragRef.current = {
+            kind: "moveSubgraph",
+            subgraphId: hitSubgraphId,
+            memberNodeIds,
+            internalEdgeIndices,
+            startSvg: pt,
+            startBox: sgGeom.box,
+            initialLayout: parseMermaidLayout(source),
+            baseGeometry: geometry,
+            moved: false,
+            lastDx: 0,
+            lastDy: 0,
+          };
+        }
         return;
       }
 
@@ -2633,7 +2928,19 @@ export function MermaidVisualEditor({
       setSelectedSubgraphId(null);
       dragRef.current = { kind: "marquee", startSvg: pt, currentSvg: pt, captured: false };
     },
-    [geometry, getActiveSvg, isVisualActive, kind.mode, pan.x, pan.y, panMode, selectedNodeIds, source, spacePanning],
+    [
+      flowchart,
+      geometry,
+      getActiveSvg,
+      isVisualActive,
+      kind.mode,
+      pan.x,
+      pan.y,
+      panMode,
+      selectedNodeIds,
+      source,
+      spacePanning,
+    ],
   );
 
   const handleOverlayPointerMove = useCallback(
@@ -2652,10 +2959,104 @@ export function MermaidVisualEditor({
       }
 
       const activeViewBox =
-        drag.kind === "moveNodes" || drag.kind === "resizeNode" || drag.kind === "resizeSubgraph"
+        drag.kind === "moveNodes" ||
+        drag.kind === "moveSubgraph" ||
+        drag.kind === "resizeNode" ||
+        drag.kind === "resizeSubgraph"
           ? drag.baseGeometry.viewBox
           : geometry.viewBox;
       const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, activeViewBox);
+
+      if (drag.kind === "moveSubgraph") {
+        const rawDx = pt.x - drag.startSvg.x;
+        const rawDy = pt.y - drag.startSvg.y;
+        if (!drag.moved && Math.hypot(rawDx, rawDy) < 3) return;
+        if (!drag.moved) {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setActiveDragKind("moveSubgraph");
+        }
+        drag.moved = true;
+        // Snap the dragged group box against sibling groups along left/right/center/top/bottom edges.
+        const siblings = drag.baseGeometry.subgraphs.filter((sg) => sg.id !== drag.subgraphId);
+        let snapDx = rawDx;
+        let snapDy = rawDy;
+        const guides: SnapGuide[] = [];
+        const candX1 = drag.startBox.x + rawDx;
+        const candX2 = candX1 + drag.startBox.width;
+        const candCx = candX1 + drag.startBox.width / 2;
+        const candY1 = drag.startBox.y + rawDy;
+        const candY2 = candY1 + drag.startBox.height;
+        const candCy = candY1 + drag.startBox.height / 2;
+        let bestDistX = 7;
+        let bestGuideX: SnapGuide | null = null;
+        let bestDistY = 7;
+        let bestGuideY: SnapGuide | null = null;
+        for (const other of siblings) {
+          for (const [cx, ox] of [
+            [candX1, other.box.x],
+            [candX2, other.box.x + other.box.width],
+            [candCx, other.box.cx],
+          ] as const) {
+            const dist = Math.abs(ox - cx);
+            if (dist < bestDistX) {
+              bestDistX = dist;
+              snapDx = rawDx + (ox - cx);
+              bestGuideX = {
+                axis: "x",
+                pos: ox,
+                from: Math.min(candY1, other.box.y) - 14,
+                to: Math.max(candY2, other.box.y + other.box.height) + 14,
+              };
+            }
+          }
+          for (const [cy, oy] of [
+            [candY1, other.box.y],
+            [candY2, other.box.y + other.box.height],
+            [candCy, other.box.cy],
+          ] as const) {
+            const dist = Math.abs(oy - cy);
+            if (dist < bestDistY) {
+              bestDistY = dist;
+              snapDy = rawDy + (oy - cy);
+              bestGuideY = {
+                axis: "y",
+                pos: oy,
+                from: Math.min(candX1, other.box.x) - 14,
+                to: Math.max(candX2, other.box.x + other.box.width) + 14,
+              };
+            }
+          }
+        }
+        if (bestGuideX) guides.push(bestGuideX);
+        if (bestGuideY) guides.push(bestGuideY);
+        drag.lastDx = Math.round(snapDx);
+        drag.lastDy = Math.round(snapDy);
+        setSnapGuides((prev) => (snapGuidesEqual(prev, guides) ? prev : guides));
+
+        if (svg) {
+          const previewLayout = buildMovedSubgraphLayout(
+            drag.initialLayout,
+            drag.subgraphId,
+            drag.startBox,
+            drag.memberNodeIds,
+            drag.internalEdgeIndices,
+            drag.lastDx,
+            drag.lastDy,
+          );
+          applyMermaidLayoutToSvg(svg, source, previewLayout, { preserveViewBox: true });
+        }
+        const overlay = overlaySvgRef.current;
+        if (overlay) {
+          const tr = `translate(${drag.lastDx}, ${drag.lastDy})`;
+          const sgG = overlay.querySelector<SVGGElement>(`[data-overlay-subgraph="${CSS.escape(drag.subgraphId)}"]`);
+          if (sgG) sgG.setAttribute("transform", tr);
+          for (const nid of drag.memberNodeIds) {
+            const g = overlay.querySelector<SVGGElement>(`[data-overlay-node="${CSS.escape(nid)}"]`);
+            if (g) g.setAttribute("transform", tr);
+          }
+        }
+        return;
+      }
 
       if (drag.kind === "resizeSubgraph") {
         const rawDx = pt.x - drag.startSvg.x;
@@ -2888,19 +3289,44 @@ export function MermaidVisualEditor({
       setDuplicateGhosts([]);
       setMarqueeRect(null);
       setHoveredSubgraphDrop(null);
-      // Clear any direct DOM drag transforms applied to overlay node boxes.
+      // Clear any direct DOM drag transforms applied to overlay node or group boxes.
       if (overlaySvgRef.current) {
-        for (const g of overlaySvgRef.current.querySelectorAll<SVGGElement>("[data-overlay-node][transform]")) {
+        for (const g of overlaySvgRef.current.querySelectorAll<SVGGElement>(
+          "[data-overlay-node][transform], [data-overlay-subgraph][transform]",
+        )) {
           g.removeAttribute("transform");
         }
       }
       if (!drag || !geometry) return;
 
       const activeViewBox =
-        drag.kind === "moveNodes" || drag.kind === "resizeNode" || drag.kind === "resizeSubgraph"
+        drag.kind === "moveNodes" ||
+        drag.kind === "moveSubgraph" ||
+        drag.kind === "resizeNode" ||
+        drag.kind === "resizeSubgraph"
           ? drag.baseGeometry.viewBox
           : geometry.viewBox;
       const pt = clientToSvgPoint(e.currentTarget, e.clientX, e.clientY, activeViewBox);
+
+      if (drag.kind === "moveSubgraph" && drag.moved) {
+        const nextLayout = buildMovedSubgraphLayout(
+          drag.initialLayout,
+          drag.subgraphId,
+          drag.startBox,
+          drag.memberNodeIds,
+          drag.internalEdgeIndices,
+          drag.lastDx,
+          drag.lastDy,
+        );
+        const nextSource = writeMermaidLayout(source, nextLayout);
+        const svg = getActiveSvg();
+        if (svg) {
+          applyMermaidLayoutToSvg(svg, nextSource);
+          setGeometry(extractSvgGeometry(svg, nextSource));
+        }
+        commitSource(nextSource);
+        return;
+      }
 
       if (drag.kind === "resizeSubgraph" && drag.moved) {
         const nextLayout = buildResizedSubgraphLayout(drag.initialLayout, drag.subgraphId, drag.lastRect);
@@ -2950,14 +3376,25 @@ export function MermaidVisualEditor({
           return;
         }
 
-        // Check if a single node was dropped onto a different subgraph container.
+        // Check if a single node was dropped into another group or dragged completely outside its current group.
         if (drag.nodeIds.length === 1) {
           const nodeId = drag.nodeIds[0]!;
           const draggedNode = flowchart?.nodes.find((n) => n.id === nodeId);
-          const hitSg = drag.baseGeometry.subgraphs.find((sg) => pointInBox(pt, sg.box));
-          if (hitSg && hitSg.id !== draggedNode?.subgraphId) {
-            commitSource(moveNodeToSubgraph(source, nodeId, hitSg.id));
-            return;
+          const origGeom = drag.baseGeometry.nodes.find((n) => n.id === nodeId);
+          const droppedCenter: SvgPoint = origGeom
+            ? { x: origGeom.box.cx + drag.lastDx, y: origGeom.box.cy + drag.lastDy }
+            : pt;
+          const hitSg = drag.baseGeometry.subgraphs.find((sg) => pointInBox(droppedCenter, sg.box));
+          const targetSgId = hitSg?.id ?? null;
+          if (draggedNode && targetSgId !== draggedNode.subgraphId) {
+            const moved = moveNodeToSubgraph(source, nodeId, targetSgId);
+            if (moved !== source) {
+              const pinned = pinCurrentNodePositions(moved, drag.baseGeometry, {
+                [nodeId]: [droppedCenter.x, droppedCenter.y],
+              });
+              commitSource(pinned);
+              return;
+            }
           }
         }
         const nextLayout: ReturnType<typeof parseMermaidLayout> = {
@@ -3260,7 +3697,7 @@ export function MermaidVisualEditor({
   );
 
   // Palette HTML5 drag-and-drop onto expanded canvas -> drops at exact cursor coordinate & focuses label
-  const handlePaletteDragStart = (item: FlowchartNodeShape | "text") => (e: ReactDragEvent) => {
+  const handlePaletteDragStart = (item: FlowchartNodeShape | "text" | "group") => (e: ReactDragEvent) => {
     e.dataTransfer.setData("application/x-openidea-mermaid-shape", item);
     e.dataTransfer.effectAllowed = "copy";
   };
@@ -3269,19 +3706,22 @@ export function MermaidVisualEditor({
     const raw = e.dataTransfer.getData("application/x-openidea-mermaid-shape");
     if (!raw) return;
     const isText = raw === "text";
-    if (!isText && !FLOWCHART_SHAPES.includes(raw as FlowchartNodeShape)) return;
+    const isGroup = raw === "group";
+    if (!isText && !isGroup && !FLOWCHART_SHAPES.includes(raw as FlowchartNodeShape)) return;
     e.preventDefault();
     const overlayEl = overlaySvgRef.current;
     const dropPt =
       overlayEl && geometry ? clientToSvgPoint(overlayEl, e.clientX, e.clientY, geometry.viewBox) : undefined;
-    if (isText) {
+    if (isGroup) {
+      handleAddGroup({ ...(dropPt ? { atPoint: dropPt } : {}), autoEdit: true });
+    } else if (isText) {
       handleAddNode("rect", { ...(dropPt ? { atPoint: dropPt } : {}), autoEdit: true, textBox: true });
     } else {
       handleAddNode(raw as FlowchartNodeShape, { ...(dropPt ? { atPoint: dropPt } : {}), autoEdit: true });
     }
   };
 
-  // Selected node / edge metadata for contextual inspector
+  // Selected node / edge / group metadata for contextual inspector
   const primaryNode = useMemo(
     () =>
       activeSelectedNodeIds.length > 0 && flowchart
@@ -3292,6 +3732,13 @@ export function MermaidVisualEditor({
   const selectedEdge = useMemo(
     () => (activeSelectedEdgeIndex !== null && flowchart ? (flowchart.edges[activeSelectedEdgeIndex] ?? null) : null),
     [activeSelectedEdgeIndex, flowchart],
+  );
+  const selectedSubgraph = useMemo(
+    () =>
+      activeSelectedSubgraphId && flowchart
+        ? (flowchart.subgraphs.find((sg) => sg.id === activeSelectedSubgraphId) ?? null)
+        : null,
+    [activeSelectedSubgraphId, flowchart],
   );
 
   const applyStyleToNodes = (nodeIds: readonly string[], patch: Partial<FlowchartNodeStyle> | null) => {
@@ -3867,9 +4314,229 @@ export function MermaidVisualEditor({
               <Icon name="copy" size={12} />
               <span>{tx("Duplicate")}</span>
             </button>
-            <button type="button" className={styles.toolBtn} onClick={handleWrapSubgraph}>
+            <button type="button" className={styles.toolBtn} title={tx("Group")} onClick={() => handleGroupSelection()}>
               <Icon name="layers" size={12} />
-              <span>{tx("Subgraph")}</span>
+              <span>{tx("Group")}</span>
+            </button>
+            <button
+              type="button"
+              className={clsx(styles.toolBtn, styles.toolBtnDanger)}
+              onClick={handleDeleteSelection}
+            >
+              <Icon name="trash" size={12} />
+              <span>{tx("Delete")}</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (selectedSubgraph) {
+      const sgId = selectedSubgraph.id;
+      const hasCustomSize = Boolean(parseMermaidLayout(source).clusters?.[sgId]);
+      const borderMode = selectedSubgraph.style?.strokeDasharray
+        ? selectedSubgraph.style.strokeDasharray.startsWith("2")
+          ? "dotted"
+          : "dashed"
+        : selectedSubgraph.style?.stroke === "none"
+          ? "none"
+          : "solid";
+      const toggleGroupMenu = (menu: "groupFill" | "groupBorder", triggerEl: HTMLElement) => {
+        if (activeInspectorMenu === menu) {
+          setActiveInspectorMenu(null);
+          return;
+        }
+        if (floating) {
+          setInspectorMenuPlacement("down");
+        } else {
+          const rect = triggerEl.getBoundingClientRect();
+          const spaceBelow = window.innerHeight - rect.bottom;
+          const spaceAbove = rect.top - 110;
+          setInspectorMenuPlacement(spaceBelow >= 80 || spaceBelow >= spaceAbove ? "down" : "up");
+        }
+        setActiveInspectorMenu(menu);
+      };
+      const popoverPosClass = floating || inspectorMenuPlacement === "down" ? styles.shapeMenuDown : styles.shapeMenuUp;
+      const fillPreviewStyle = {
+        ...(selectedSubgraph.style?.fill && selectedSubgraph.style.fill !== "none"
+          ? { "--swatch-fill": selectedSubgraph.style.fill }
+          : {}),
+        ...(selectedSubgraph.style?.stroke && selectedSubgraph.style.stroke !== "none"
+          ? { "--swatch-stroke": selectedSubgraph.style.stroke }
+          : {}),
+      } as CSSProperties;
+      const borderPreviewStyle = {
+        ...(selectedSubgraph.style?.stroke && selectedSubgraph.style.stroke !== "none"
+          ? { "--swatch-stroke": selectedSubgraph.style.stroke }
+          : {}),
+      } as CSSProperties;
+      const applyGroupStyle = (patch: Partial<FlowchartNodeStyle> | null) =>
+        commitSource(setFlowchartSubgraphStyle(source, sgId, patch));
+
+      return (
+        <div
+          className={clsx(styles.inspector, floating && styles.inspectorFloating)}
+          data-mermaid-inspector="subgraph"
+          role="region"
+          aria-label={tx("Group properties")}
+        >
+          {/* 1. Group fill tint popover */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.swatchTrigger,
+                activeInspectorMenu === "groupFill" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Fill color")}
+              title={tx("Fill color")}
+              aria-expanded={activeInspectorMenu === "groupFill"}
+              aria-haspopup="menu"
+              onClick={(e) => toggleGroupMenu("groupFill", e.currentTarget)}
+            >
+              <span className={styles.fillDotPreview} style={fillPreviewStyle} aria-hidden="true" />
+            </button>
+            {activeInspectorMenu === "groupFill" && (
+              <div role="menu" aria-label={tx("Fill color")} className={clsx(styles.popoverPanel, popoverPosClass)}>
+                <div className={styles.inspectorSection}>
+                  {GROUP_COLOR_PRESETS.map((preset) => {
+                    const isActive =
+                      preset.id === "default"
+                        ? !selectedSubgraph.style?.fill
+                        : selectedSubgraph.style?.fill?.toLowerCase() === preset.fill?.toLowerCase();
+                    const swatchStyle = {
+                      ...(preset.fill ? { "--swatch-fill": preset.fill } : {}),
+                      ...(preset.stroke ? { "--swatch-stroke": preset.stroke } : {}),
+                    } as CSSProperties;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={styles.swatchBtn}
+                        style={swatchStyle}
+                        aria-label={tx(preset.label)}
+                        title={tx(preset.label)}
+                        aria-pressed={isActive}
+                        onClick={() => {
+                          applyGroupStyle(
+                            preset.id === "default"
+                              ? { fill: undefined, stroke: undefined, color: undefined }
+                              : { fill: preset.fill, stroke: preset.stroke, color: preset.color },
+                          );
+                          setActiveInspectorMenu(null);
+                        }}
+                      />
+                    );
+                  })}
+                  <input
+                    type="color"
+                    className={styles.colorInput}
+                    aria-label={tx("Custom fill color")}
+                    title={tx("Custom fill color")}
+                    value={
+                      selectedSubgraph.style?.fill?.startsWith("#") && selectedSubgraph.style.fill.length === 7
+                        ? selectedSubgraph.style.fill
+                        : "#f0fdf4"
+                    }
+                    onChange={(e) => applyGroupStyle({ fill: e.target.value })}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Group border style & color popover */}
+          <div className={styles.shapePickerWrap} data-mermaid-inspector-popover="">
+            <button
+              type="button"
+              className={clsx(
+                styles.toolBtn,
+                styles.swatchTrigger,
+                activeInspectorMenu === "groupBorder" && styles.toolBtnActive,
+              )}
+              aria-label={tx("Border style")}
+              title={tx("Border style")}
+              aria-expanded={activeInspectorMenu === "groupBorder"}
+              aria-haspopup="menu"
+              onClick={(e) => toggleGroupMenu("groupBorder", e.currentTarget)}
+            >
+              <span className={styles.borderRingPreview} style={borderPreviewStyle} aria-hidden="true" />
+            </button>
+            {activeInspectorMenu === "groupBorder" && (
+              <div role="menu" aria-label={tx("Border style")} className={clsx(styles.popoverPanel, popoverPosClass)}>
+                <div className={styles.inspectorSection}>
+                  {(["solid", "dashed", "none"] as const).map((b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      className={clsx(styles.toolBtn, borderMode === b && styles.toolBtnActive)}
+                      aria-pressed={borderMode === b}
+                      onClick={() => {
+                        applyGroupStyle(
+                          b === "dashed"
+                            ? {
+                                strokeDasharray: "5 5",
+                                ...(selectedSubgraph.style?.stroke === "none" ? { stroke: undefined } : {}),
+                              }
+                            : b === "none"
+                              ? { stroke: "none", strokeDasharray: undefined }
+                              : {
+                                  strokeDasharray: undefined,
+                                  ...(selectedSubgraph.style?.stroke === "none" ? { stroke: undefined } : {}),
+                                },
+                        );
+                        setActiveInspectorMenu(null);
+                      }}
+                    >
+                      {b === "solid" ? tx("Solid") : b === "dashed" ? tx("Dashed") : tx("None")}
+                    </button>
+                  ))}
+                  {EDGE_COLOR_PRESETS.map((preset) => {
+                    const active =
+                      preset.id === "default"
+                        ? !selectedSubgraph.style?.stroke
+                        : selectedSubgraph.style?.stroke?.toLowerCase() === preset.stroke?.toLowerCase();
+                    const swatchStyle = (
+                      preset.stroke ? { "--swatch-fill": preset.stroke, "--swatch-stroke": preset.stroke } : {}
+                    ) as CSSProperties;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={styles.swatchBtn}
+                        style={swatchStyle}
+                        aria-label={tx(preset.label)}
+                        title={tx(preset.label)}
+                        aria-pressed={active}
+                        onClick={() => {
+                          applyGroupStyle({ stroke: preset.stroke });
+                          setActiveInspectorMenu(null);
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <span className={styles.toolbarSep} />
+
+          <div className={styles.inspectorSection}>
+            <button type="button" className={styles.toolBtn} onClick={() => openInlineLabelForSubgraph(sgId)}>
+              <Icon name="edit" size={12} />
+              <span>{tx("Rename")}</span>
+            </button>
+            {hasCustomSize && (
+              <button type="button" className={styles.toolBtn} onClick={() => handleResetSubgraphSize(sgId)}>
+                <Icon name="refresh" size={12} />
+                <span>{tx("Reset size")}</span>
+              </button>
+            )}
+            <button type="button" className={styles.toolBtn} onClick={() => handleUngroupSubgraph(sgId)}>
+              <Icon name="layers" size={12} />
+              <span>{tx("Ungroup")}</span>
             </button>
             <button
               type="button"
@@ -4407,9 +5074,14 @@ export function MermaidVisualEditor({
                 </span>
                 <span>{tx("Text")}</span>
               </button>
-              <button type="button" className={styles.toolBtn} onClick={handleWrapSubgraph}>
+              <button
+                type="button"
+                className={styles.toolBtn}
+                title={tx("Group")}
+                onClick={() => handleGroupSelection({ autoEdit: true })}
+              >
                 <Icon name="layers" size={12} />
-                <span>{tx("Subgraph")}</span>
+                <span>{tx("Group")}</span>
               </button>
             </>
           )}
@@ -4763,6 +5435,7 @@ export function MermaidVisualEditor({
                     activeDragKind === null && !inlineLabel && isSelected && activeSelectedNodeIds.length === 1;
                   const showPorts =
                     activeDragKind !== "moveNodes" &&
+                    activeDragKind !== "moveSubgraph" &&
                     activeDragKind !== "resizeNode" &&
                     activeDragKind !== "resizeSubgraph" &&
                     (isSelected || hoveredNodeId === node.id || isSnapTarget);
@@ -5168,11 +5841,11 @@ export function MermaidVisualEditor({
                       className={styles.contextMenuItem}
                       onClick={() => {
                         setContextMenu(null);
-                        handleWrapSubgraph();
+                        handleGroupSelection({ autoEdit: true });
                       }}
                     >
                       <Icon name="layers" size={12} />
-                      <span>{tx("Wrap in subgraph")}</span>
+                      <span>{tx("Group")}</span>
                     </button>
                     {Boolean(parseMermaidLayout(source).size?.[contextMenu.nodeId]) && (
                       <button
@@ -5292,6 +5965,31 @@ export function MermaidVisualEditor({
                         <span>{tx("Reset size")}</span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={styles.contextMenuItem}
+                      onClick={() => {
+                        const sgId = contextMenu.subgraphId;
+                        setContextMenu(null);
+                        handleUngroupSubgraph(sgId);
+                      }}
+                    >
+                      <Icon name="layers" size={12} />
+                      <span>{tx("Ungroup")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={clsx(styles.contextMenuItem, styles.contextMenuItemDanger)}
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleDeleteSelection();
+                      }}
+                    >
+                      <Icon name="trash" size={12} />
+                      <span>{tx("Delete group")}</span>
+                    </button>
                   </>
                 ) : (
                   <>
@@ -5322,6 +6020,19 @@ export function MermaidVisualEditor({
                         T
                       </span>
                       <span>{tx("Add text")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={styles.contextMenuItem}
+                      onClick={() => {
+                        const pt = contextMenu.svgPt;
+                        setContextMenu(null);
+                        handleAddGroup({ atPoint: pt, autoEdit: true });
+                      }}
+                    >
+                      <Icon name="layers" size={12} />
+                      <span>{tx("Add group")}</span>
                     </button>
                     {hasCopiedNodes && (
                       <button
@@ -5723,13 +6434,15 @@ export function MermaidVisualEditor({
 
                     <span className={styles.paletteSep} />
 
-                    {/* Subgraph container */}
+                    {/* Group container (click to group selection or add group; drag onto canvas to drop a group) */}
                     <button
                       type="button"
+                      draggable
                       className={styles.railBtn}
-                      aria-label={tx("Subgraph")}
-                      title={tx("Subgraph")}
-                      onClick={handleWrapSubgraph}
+                      aria-label={tx("Group")}
+                      title={tx("Group")}
+                      onDragStart={handlePaletteDragStart("group")}
+                      onClick={() => handleGroupSelection({ autoEdit: true })}
                     >
                       <Icon name="layers" size={14} />
                     </button>
