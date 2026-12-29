@@ -5,16 +5,7 @@
  * - Inline and display KaTeX math with click-to-edit TeX input
  * - Preserved raw Markdown blocks (YAML front matter, HTML blocks, reference definitions)
  */
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { closeHistory } from "@tiptap/pm/history";
 import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import katex from "katex";
@@ -29,7 +20,7 @@ import { isMdxPath } from "../../fileKinds";
 import { imageUrl } from "../../previewImages";
 import { resolveDocsRootAssetPath } from "../../previewMedia";
 import { renderMermaidSvg } from "../mermaid";
-import { MERMAID_QUICK_STARTERS, clearMermaidLayout, detectMermaidDiagramKind } from "../mermaidVisualModel";
+import { MERMAID_QUICK_STARTERS, detectMermaidDiagramKind } from "../mermaidVisualModel";
 import { PREVIEW_SOURCE_EDIT_DELAY } from "../previewTasks";
 import { remoteImageUrl, resolveLink } from "../render";
 import { ImageResizeHandle } from "./ImageResizeHandle";
@@ -109,20 +100,10 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
   const mathPreviewRef = useRef<HTMLDivElement>(null);
   const [previewSource, flushPreviewSource] = usePreviewSource(isMermaid || isMath ? bodyText : "");
 
-  // Key Mermaid re-renders off the layout-stripped diagram source so pure layout edits
-  // (`%% openidea-layout:` from node drags, edge bends, nudges, align/distribute, or Reset to Auto)
-  // update the mounted SVG in place without tearing down and recreating `<svg>` via dangerouslySetInnerHTML.
-  const baseMermaidSource = isMermaid ? clearMermaidLayout(previewSource) : "";
-  const baseBodySource = isMermaid ? clearMermaidLayout(bodyText) : "";
-  const mermaidKey = isMermaid && baseMermaidSource.trim() ? `${themeRevision}\n${baseMermaidSource}` : "";
-  const mermaidError =
-    baseMermaidSource === baseBodySource && mermaidEntry?.key === mermaidKey ? mermaidEntry.error : undefined;
+  const mermaidKey = isMermaid && previewSource.trim() ? `${themeRevision}\n${previewSource}` : "";
+  const mermaidError = previewSource === bodyText && mermaidEntry?.key === mermaidKey ? mermaidEntry.error : undefined;
   const mermaidSvg = mermaidEntry?.svg;
   const mermaidWidth = mermaidEntry?.width;
-  const latestPreviewSourceRef = useRef(previewSource);
-  useLayoutEffect(() => {
-    latestPreviewSourceRef.current = previewSource;
-  }, [previewSource]);
 
   useEffect(() => {
     if (!isMermaid) return;
@@ -130,10 +111,9 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
   }, [isMermaid]);
 
   useEffect(() => {
-    if (!mermaidKey || baseMermaidSource !== baseBodySource) return;
+    if (!mermaidKey || previewSource !== bodyText) return;
     let alive = true;
-    const renderSource = latestPreviewSourceRef.current;
-    void renderMermaidSvg(renderSource, () => alive).then((result) => {
+    void renderMermaidSvg(previewSource, () => alive).then((result) => {
       if (!alive || !result) return;
       setMermaidEntry((previous) =>
         "svg" in result
@@ -144,7 +124,7 @@ export function CodeBlockNodeView({ node, updateAttributes, editor, getPos }: No
     return () => {
       alive = false;
     };
-  }, [mermaidKey, baseMermaidSource, baseBodySource]);
+  }, [mermaidKey, previewSource, bodyText]);
 
   useEffect(() => {
     if (!isMath || !mathPreviewRef.current) return;

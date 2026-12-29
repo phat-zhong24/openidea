@@ -1,9 +1,10 @@
 /**
- * Pure parser, surgical source rewriter, and trailing `%% openidea-layout:` codec
- * for visual Mermaid diagram editing in Markdown Live Preview.
+ * Pure parser and surgical source rewriter for visual Mermaid 12.4.1 diagram
+ * editing in Markdown Live Preview.
  *
  * Design rules:
  * - Never re-serialize untouched lines, comments, directives, or `classDef`s.
+ * - Emit strictly standard Mermaid 12.4.1 syntax (zero custom layout comments).
  * - No regex lookbehind assertions (Safari 15.4 WebKit compatibility).
  * - All mutations return clean, valid Mermaid text under standard GFM fences.
  */
@@ -198,6 +199,10 @@ export interface FlowchartEdge {
   label: string;
   lineStyle: FlowchartEdgeLineStyle;
   arrowhead: FlowchartEdgeArrowhead;
+  /** Optional Mermaid 11+/12.4.1 named edge identifier (e.g. `e1` from `A e1@--> B`). */
+  edgeId?: string;
+  /** True when this edge was expanded from an `&` multi-node expression (e.g. `A & B --> C`). */
+  expandedFromAmpersand?: boolean;
   lineIndex: number;
   opStartCol: number;
   opEndCol: number;
@@ -227,28 +232,6 @@ export interface FlowchartModel {
 
 export type EdgePortSide = "n" | "e" | "s" | "w";
 
-export type EdgeRouteStyle = "auto" | "straight" | "curved" | "elbow";
-
-export interface MermaidEdgeLayout {
-  route?: Exclude<EdgeRouteStyle, "auto">;
-  bend?: [number, number];
-  fromPort?: EdgePortSide;
-  toPort?: EdgePortSide;
-}
-
-export type MermaidEdgeLayoutEntry = [number, number] | MermaidEdgeLayout;
-
-export interface MermaidLayoutData {
-  nodes: Record<string, [number, number]>;
-  /** Absolute SVG-root center coordinates pinning nodes across topology changes (connect, rewire, reverse, edge delete). */
-  pos?: Record<string, [number, number]>;
-  /** Custom node dimensions `[width, height]` in SVG user units. */
-  size?: Record<string, [number, number]>;
-  /** Custom subgraph outer-box bounds `[x, y, width, height]` in SVG root coordinates. */
-  clusters?: Record<string, [number, number, number, number]>;
-  edges?: Record<string, MermaidEdgeLayoutEntry>;
-}
-
 export interface StructuredItem {
   id: string;
   kind: "participant" | "message" | "state" | "transition" | "class" | "entity" | "relation";
@@ -265,8 +248,6 @@ export interface FallbackLabelItem {
   label: string;
   lineIndex: number;
 }
-
-export const LAYOUT_COMMENT_PREFIX = "%% openidea-layout:";
 
 /** All 14 flowchart shapes that have classic pre-v11.3 Mermaid bracket delimiters. */
 type ClassicFlowchartNodeShape = BasicFlowchartNodeShape | "dbl-circ" | "lean-l" | "trap-b" | "trap-t" | "odd";
@@ -542,7 +523,7 @@ export const MERMAID_STARTER_GROUPS: readonly MermaidStarterGroup[] = [
       {
         id: "agentflow",
         label: "Agent flow",
-        source: "agentflow-beta\n  A[User] --> B[Agent]\n  B --> C[Tool]",
+        source: "agentflow\n  A[User] --> B[Agent]\n  B --> C[Tool]",
       },
       {
         id: "usecase",
@@ -872,231 +853,15 @@ export function detectMermaidDiagramKind(source: string): MermaidDiagramKind {
 }
 
 // ---------------------------------------------------------------------------
-// `%% openidea-layout:` comment codec
-// ---------------------------------------------------------------------------
-
-function normalizePoint(raw: unknown): [number, number] | null {
-  if (!Array.isArray(raw) || raw.length !== 2) return null;
-  const x = Number(raw[0]);
-  const y = Number(raw[1]);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  return [Math.round(x), Math.round(y)];
-}
-
-function isPortSide(raw: unknown): raw is EdgePortSide {
-  return raw === "n" || raw === "e" || raw === "s" || raw === "w";
-}
-
-function isCustomRoute(raw: unknown): raw is Exclude<EdgeRouteStyle, "auto"> {
-  return raw === "straight" || raw === "curved" || raw === "elbow";
-}
-
-export function normalizeEdgeLayout(raw: unknown): MermaidEdgeLayout | null {
-  const legacyPt = normalizePoint(raw);
-  if (legacyPt) return { route: "curved", bend: legacyPt };
-  if (!raw || typeof raw !== "object") return null;
-  const obj = raw as Record<string, unknown>;
-  const out: MermaidEdgeLayout = {};
-  if (isCustomRoute(obj.route)) out.route = obj.route;
-  const bend = normalizePoint(obj.bend);
-  if (bend) out.bend = bend;
-  if (isPortSide(obj.fromPort)) out.fromPort = obj.fromPort;
-  if (isPortSide(obj.toPort)) out.toPort = obj.toPort;
-  if (!out.route && !out.bend && !out.fromPort && !out.toPort) return null;
-  return out;
-}
-
-function serializeEdgeLayout(raw: MermaidEdgeLayoutEntry): MermaidEdgeLayoutEntry | null {
-  const norm = normalizeEdgeLayout(raw);
-  if (!norm) return null;
-  // Compact tuple form when only a curved bend point is set (preserves legacy layout format).
-  if (norm.bend && !norm.fromPort && !norm.toPort && (!norm.route || norm.route === "curved")) {
-    return norm.bend;
-  }
-  const compact: MermaidEdgeLayout = {};
-  if (norm.route) compact.route = norm.route;
-  if (norm.bend) compact.bend = norm.bend;
-  if (norm.fromPort) compact.fromPort = norm.fromPort;
-  if (norm.toPort) compact.toPort = norm.toPort;
-  return compact;
-}
-
-function normalizeSize(raw: unknown): [number, number] | null {
-  const pt = normalizePoint(raw);
-  if (!pt || pt[0] < 24 || pt[1] < 16) return null;
-  return pt;
-}
-
-function normalizeRectTuple(raw: unknown): [number, number, number, number] | null {
-  if (!Array.isArray(raw) || raw.length !== 4) return null;
-  const nums = raw.map(Number);
-  if (!nums.every(Number.isFinite)) return null;
-  const [x, y, w, h] = nums as [number, number, number, number];
-  if (w < 48 || h < 36) return null;
-  return [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
-}
-
-export function parseMermaidLayout(source: string): MermaidLayoutData {
-  const lines = source.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const trimmed = lines[i]!.trim();
-    if (!trimmed.startsWith(LAYOUT_COMMENT_PREFIX)) continue;
-    const jsonPart = trimmed.slice(LAYOUT_COMMENT_PREFIX.length).trim();
-    try {
-      const parsed = JSON.parse(jsonPart) as {
-        nodes?: Record<string, unknown>;
-        pos?: Record<string, unknown>;
-        size?: Record<string, unknown>;
-        clusters?: Record<string, unknown>;
-        edges?: Record<string, unknown>;
-      };
-      const nodes: Record<string, [number, number]> = {};
-      if (parsed && typeof parsed.nodes === "object" && parsed.nodes !== null) {
-        for (const [k, v] of Object.entries(parsed.nodes)) {
-          const pt = normalizePoint(v);
-          if (pt && (pt[0] !== 0 || pt[1] !== 0)) nodes[k] = pt;
-        }
-      }
-      const pos: Record<string, [number, number]> = {};
-      if (parsed && typeof parsed.pos === "object" && parsed.pos !== null) {
-        for (const [k, v] of Object.entries(parsed.pos)) {
-          const pt = normalizePoint(v);
-          if (pt) pos[k] = pt;
-        }
-      }
-      const size: Record<string, [number, number]> = {};
-      if (parsed && typeof parsed.size === "object" && parsed.size !== null) {
-        for (const [k, v] of Object.entries(parsed.size)) {
-          const sz = normalizeSize(v);
-          if (sz) size[k] = sz;
-        }
-      }
-      const clusters: Record<string, [number, number, number, number]> = {};
-      if (parsed && typeof parsed.clusters === "object" && parsed.clusters !== null) {
-        for (const [k, v] of Object.entries(parsed.clusters)) {
-          const rect = normalizeRectTuple(v);
-          if (rect) clusters[k] = rect;
-        }
-      }
-      const edges: Record<string, MermaidEdgeLayoutEntry> = {};
-      if (parsed && typeof parsed.edges === "object" && parsed.edges !== null) {
-        for (const [k, v] of Object.entries(parsed.edges)) {
-          const entry = serializeEdgeLayout(v as MermaidEdgeLayoutEntry);
-          if (entry) edges[k] = entry;
-        }
-      }
-      return {
-        nodes,
-        ...(Object.keys(pos).length > 0 ? { pos } : {}),
-        ...(Object.keys(size).length > 0 ? { size } : {}),
-        ...(Object.keys(clusters).length > 0 ? { clusters } : {}),
-        ...(Object.keys(edges).length > 0 ? { edges } : {}),
-      };
-    } catch {
-      continue;
-    }
-  }
-  return { nodes: {} };
-}
-
-export function hasMermaidLayout(source: string): boolean {
-  const layout = parseMermaidLayout(source);
-  return (
-    Object.keys(layout.nodes).length > 0 ||
-    (layout.pos ? Object.keys(layout.pos).length > 0 : false) ||
-    (layout.size ? Object.keys(layout.size).length > 0 : false) ||
-    (layout.clusters ? Object.keys(layout.clusters).length > 0 : false) ||
-    (layout.edges ? Object.keys(layout.edges).length > 0 : false)
-  );
-}
-
-export function clearMermaidLayout(source: string): string {
-  const lines = source.split("\n");
-  const filtered = lines.filter((line) => !line.trim().startsWith(LAYOUT_COMMENT_PREFIX));
-  return filtered.join("\n");
-}
-
-export function writeMermaidLayout(source: string, layout: MermaidLayoutData): string {
-  const nodes: Record<string, [number, number]> = {};
-  for (const [id, pt] of Object.entries(layout.nodes)) {
-    const clean = normalizePoint(pt);
-    if (clean && (clean[0] !== 0 || clean[1] !== 0)) nodes[id] = clean;
-  }
-  const pos: Record<string, [number, number]> = {};
-  if (layout.pos) {
-    for (const [id, pt] of Object.entries(layout.pos)) {
-      const clean = normalizePoint(pt);
-      if (clean) pos[id] = clean;
-    }
-  }
-  const size: Record<string, [number, number]> = {};
-  if (layout.size) {
-    for (const [id, sz] of Object.entries(layout.size)) {
-      const clean = normalizeSize(sz);
-      if (clean) size[id] = clean;
-    }
-  }
-  const clusters: Record<string, [number, number, number, number]> = {};
-  if (layout.clusters) {
-    for (const [id, rect] of Object.entries(layout.clusters)) {
-      const clean = normalizeRectTuple(rect);
-      if (clean) clusters[id] = clean;
-    }
-  }
-  const edges: Record<string, MermaidEdgeLayoutEntry> = {};
-  if (layout.edges) {
-    for (const [idx, raw] of Object.entries(layout.edges)) {
-      const clean = serializeEdgeLayout(raw);
-      if (clean) edges[idx] = clean;
-    }
-  }
-  const hasNodes = Object.keys(nodes).length > 0;
-  const hasPos = Object.keys(pos).length > 0;
-  const hasSize = Object.keys(size).length > 0;
-  const hasClusters = Object.keys(clusters).length > 0;
-  const hasEdges = Object.keys(edges).length > 0;
-  if (!hasNodes && !hasPos && !hasSize && !hasClusters && !hasEdges) return clearMermaidLayout(source);
-
-  const payload: MermaidLayoutData = {
-    nodes,
-    ...(hasPos ? { pos } : {}),
-    ...(hasSize ? { size } : {}),
-    ...(hasClusters ? { clusters } : {}),
-    ...(hasEdges ? { edges } : {}),
-  };
-  const commentLine = `${LAYOUT_COMMENT_PREFIX} ${JSON.stringify(payload)}`;
-  const lines = source.split("\n");
-  const cleaned: string[] = [];
-  let preservedIndent = "";
-  for (const line of lines) {
-    if (line.trim().startsWith(LAYOUT_COMMENT_PREFIX)) {
-      const indentMatch = line.match(/^(\s*)/);
-      preservedIndent = indentMatch ? indentMatch[1]! : "";
-      continue;
-    }
-    cleaned.push(line);
-  }
-  const formattedComment = `${preservedIndent}${commentLine}`;
-  // Keep a single canonical trailing `%% openidea-layout:` comment (before any trailing blank line).
-  const trailingBlank = cleaned.length > 0 && cleaned[cleaned.length - 1] === "";
-  if (trailingBlank) {
-    cleaned.splice(cleaned.length - 1, 0, formattedComment);
-  } else {
-    cleaned.push(formattedComment);
-  }
-  return cleaned.join("\n");
-}
-
-// ---------------------------------------------------------------------------
 // Flowchart parser helpers
 // ---------------------------------------------------------------------------
 
 function isIdentStart(ch: string): boolean {
-  return /[A-Za-z0-9_]/.test(ch);
+  return /^[\p{L}\p{N}_]$/u.test(ch);
 }
 
 function isIdentChar(ch: string): boolean {
-  return /[A-Za-z0-9_-]/.test(ch);
+  return /^[\p{L}\p{N}_-]$/u.test(ch);
 }
 
 /** Escapes literal `#word;` / `#123;` sequences so Mermaid does not misinterpret them as entity codes. */
@@ -1332,6 +1097,7 @@ interface ParsedEdgeOperator {
   lineStyle: FlowchartEdgeLineStyle;
   arrowhead: FlowchartEdgeArrowhead;
   label: string;
+  edgeId?: string;
   startCol: number;
   endCol: number;
 }
@@ -1367,6 +1133,7 @@ export function formatFlowchartEdgeOperator(
   lineStyle: FlowchartEdgeLineStyle,
   arrowhead: FlowchartEdgeArrowhead,
   label: string,
+  edgeId?: string,
 ): string {
   let op: string;
   if (lineStyle === "invisible") {
@@ -1423,28 +1190,59 @@ export function formatFlowchartEdgeOperator(
         op = "-->";
     }
   }
+  const prefixedOp = edgeId ? `${edgeId}@${op}` : op;
   const trimmed = editableTextToMermaidLabel(label);
-  if (!trimmed || lineStyle === "invisible") return op;
+  if (!trimmed || lineStyle === "invisible") return prefixedOp;
   // Flowchart `|...|` labels fail to parse on unquoted brackets, parens, braces, quotes, pipes, or `#...;`.
   const needsQuotes = /[[\](){}|";#:]/.test(trimmed);
   const safe = needsQuotes
     ? `"${escapeMermaidQuotedText(trimmed).replace(/\|/g, "#124;")}"`
     : neutralizeMermaidEntities(trimmed);
-  return `${op}|${safe}|`;
+  return `${prefixedOp}|${safe}|`;
+}
+
+function skipClassSuffix(line: string, start: number): number {
+  let i = start;
+  if (line.startsWith(":::", i)) {
+    i += 3;
+    while (i < line.length && isIdentChar(line[i]!)) i++;
+  }
+  return i;
+}
+
+function readNodeGroupAt(line: string, start: number): { nodes: ParsedNodeToken[]; endCol: number } | null {
+  const first = readNodeTokenAt(line, start);
+  if (!first) return null;
+  const nodes: ParsedNodeToken[] = [first];
+  let cursor = skipClassSuffix(line, first.endCol);
+  while (cursor < line.length) {
+    let probe = cursor;
+    while (probe < line.length && (line[probe] === " " || line[probe] === "\t")) probe++;
+    if (line[probe] !== "&") break;
+    const next = readNodeTokenAt(line, probe + 1);
+    if (!next) break;
+    nodes.push(next);
+    cursor = skipClassSuffix(line, next.endCol);
+  }
+  return { nodes, endCol: cursor };
 }
 
 function readEdgeOperatorAt(line: string, start: number): ParsedEdgeOperator | null {
-  let i = start;
-  // Skip optional `:::className` before edge operator.
-  if (line.startsWith(":::", i)) {
-    i += 3;
-    while (i < line.length && /[A-Za-z0-9_-]/.test(line[i]!)) i++;
-  }
+  let i = skipClassSuffix(line, start);
   while (i < line.length && (line[i] === " " || line[i] === "\t")) i++;
   const opStart = i;
   if (opStart >= line.length) return null;
 
-  const rest = line.slice(opStart);
+  let rest = line.slice(opStart);
+  let edgeId: string | undefined;
+  let bodyOffset = opStart;
+  // Support Mermaid 11+/12.4.1 named edge IDs (`A e1@--> B`, `A e1@-->|label| B`).
+  const edgeIdMatch = rest.match(/^([\p{L}\p{N}_-]+)@/u);
+  if (edgeIdMatch) {
+    edgeId = edgeIdMatch[1]!;
+    bodyOffset = opStart + edgeIdMatch[0].length;
+    rest = line.slice(bodyOffset);
+  }
 
   // 1. Inline-labeled edges: `-- text -->`, `-. text .->`, `== text ==>`
   const inlineSolid = rest.match(/^--\s+([^|\n]+?)\s+(-->|<-->|---|--o|--x)(?=\s|$)/);
@@ -1453,9 +1251,10 @@ function readEdgeOperatorAt(line: string, start: number): ParsedEdgeOperator | n
     if (kind) {
       return {
         ...kind,
+        ...(edgeId ? { edgeId } : {}),
         label: stripOptionalQuotes(inlineSolid[1]!),
         startCol: opStart,
-        endCol: opStart + inlineSolid[0].length,
+        endCol: bodyOffset + inlineSolid[0].length,
       };
     }
   }
@@ -1472,9 +1271,10 @@ function readEdgeOperatorAt(line: string, start: number): ParsedEdgeOperator | n
     return {
       lineStyle: "dashed",
       arrowhead: arrow,
+      ...(edgeId ? { edgeId } : {}),
       label: stripOptionalQuotes(inlineDashed[1]!),
       startCol: opStart,
-      endCol: opStart + inlineDashed[0].length,
+      endCol: bodyOffset + inlineDashed[0].length,
     };
   }
   const inlineThick = rest.match(/^==\s+([^|\n]+?)\s+(==>|===|==o|==x)(?=\s|$)/);
@@ -1483,9 +1283,10 @@ function readEdgeOperatorAt(line: string, start: number): ParsedEdgeOperator | n
     if (kind) {
       return {
         ...kind,
+        ...(edgeId ? { edgeId } : {}),
         label: stripOptionalQuotes(inlineThick[1]!),
         startCol: opStart,
-        endCol: opStart + inlineThick[0].length,
+        endCol: bodyOffset + inlineThick[0].length,
       };
     }
   }
@@ -1497,7 +1298,7 @@ function readEdgeOperatorAt(line: string, start: number): ParsedEdgeOperator | n
   if (!tokenMatch) return null;
   const kind = classifyEdgeToken(tokenMatch[1]!);
   if (!kind) return null;
-  let end = opStart + tokenMatch[0].length;
+  let end = bodyOffset + tokenMatch[0].length;
   let label = "";
 
   // Check for optional `|label|` right after the operator (allowing optional spaces before `|`).
@@ -1524,6 +1325,7 @@ function readEdgeOperatorAt(line: string, start: number): ParsedEdgeOperator | n
   }
   return {
     ...kind,
+    ...(edgeId ? { edgeId } : {}),
     label,
     startCol: opStart,
     endCol: end,
@@ -1618,6 +1420,41 @@ function stripInlineComment(line: string): string {
   return line;
 }
 
+/** Splits a flowchart line on top-level `;` separators (outside quotes, brackets, braces, parens, and `#entity;` codes). */
+function splitLineStatements(line: string): Array<{ text: string; offset: number }> {
+  const out: Array<{ text: string; offset: number }> = [];
+  let inQuotes = false;
+  let bracketDepth = 0;
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let segStart = 0;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (ch === '"' && line[i - 1] !== "\\") {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (inQuotes) continue;
+    if (ch === "[") bracketDepth++;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+    else if (ch === "(") parenDepth++;
+    else if (ch === ")" && parenDepth > 0) parenDepth--;
+    else if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+    else if (ch === ";" && bracketDepth === 0 && parenDepth === 0 && braceDepth === 0) {
+      // Do not split on Mermaid `#entity;` codes like `#59;` or `#quot;`.
+      if (/#[A-Za-z0-9]+$/.test(line.slice(segStart, i))) continue;
+      out.push({ text: line.slice(segStart, i), offset: segStart });
+      segStart = i + 1;
+    }
+  }
+  if (segStart <= line.length) {
+    out.push({ text: line.slice(segStart), offset: segStart });
+  }
+  return out;
+}
+
 export function parseFlowchart(source: string): FlowchartModel | null {
   const first = firstDirectiveLine(source);
   if (!first) return null;
@@ -1634,8 +1471,10 @@ export function parseFlowchart(source: string): FlowchartModel | null {
   const subgraphs: FlowchartSubgraph[] = [];
   const subgraphStack: FlowchartSubgraph[] = [];
 
-  const registerNode = (tok: ParsedNodeToken, lineIndex: number, subgraphId: string | null) => {
+  const registerNode = (tok: ParsedNodeToken, lineIndex: number, colOffset: number, subgraphId: string | null) => {
     if (RESERVED_FLOWCHART_KEYWORDS.has(tok.id)) return;
+    const startCol = colOffset + tok.startCol;
+    const endCol = colOffset + tok.endCol;
     const existing = nodeMap.get(tok.id);
     if (!existing) {
       nodeMap.set(tok.id, {
@@ -1645,8 +1484,8 @@ export function parseFlowchart(source: string): FlowchartModel | null {
         ...(tok.rawShape ? { rawShape: tok.rawShape } : {}),
         explicitShape: tok.explicitShape,
         lineIndex,
-        startCol: tok.startCol,
-        endCol: tok.endCol,
+        startCol,
+        endCol,
         subgraphId,
       });
       nodeOrder.push(tok.id);
@@ -1658,8 +1497,8 @@ export function parseFlowchart(source: string): FlowchartModel | null {
         existing.rawShape = tok.rawShape;
         existing.explicitShape = true;
         existing.lineIndex = lineIndex;
-        existing.startCol = tok.startCol;
-        existing.endCol = tok.endCol;
+        existing.startCol = startCol;
+        existing.endCol = endCol;
       }
       if (!existing.subgraphId && subgraphId) {
         existing.subgraphId = subgraphId;
@@ -1675,133 +1514,149 @@ export function parseFlowchart(source: string): FlowchartModel | null {
     const rawLine = lines[lineIndex]!;
     const trimmed = rawLine.trim();
     if (!trimmed || trimmed.startsWith("%%")) continue;
-    const line = stripInlineComment(rawLine).replace(/;\s*$/, "");
-    const t = line.trim();
-    if (!t) continue;
+    const uncommented = stripInlineComment(rawLine);
+    const statements = splitLineStatements(uncommented);
 
-    // Subgraph start
-    const sgMatch = t.match(/^subgraph\s+(.+)$/i);
-    if (sgMatch) {
-      const rest = sgMatch[1]!.trim();
-      let id = `sg${subgraphs.length + 1}`;
-      let title = rest;
-      const bracketMatch = rest.match(/^([A-Za-z0-9_-]+)\s*\[(.+)\]$/);
-      if (bracketMatch) {
-        id = bracketMatch[1]!;
-        title = stripOptionalQuotes(bracketMatch[2]!);
-      } else if (rest.startsWith('"') && rest.endsWith('"')) {
-        title = stripOptionalQuotes(rest);
-        id = title.replace(/[^A-Za-z0-9_]+/g, "_") || id;
-      } else {
-        id = rest.split(/\s+/)[0]!;
-        title = rest;
-      }
-      const parent = subgraphStack.length > 0 ? subgraphStack[subgraphStack.length - 1]!.id : null;
-      const sg: FlowchartSubgraph = {
-        id,
-        title,
-        startLine: lineIndex,
-        endLine: lines.length - 1,
-        parentId: parent,
-        nodeIds: [],
-      };
-      subgraphs.push(sg);
-      subgraphStack.push(sg);
-      continue;
-    }
+    for (const stmt of statements) {
+      const t = stmt.text.trim();
+      if (!t) continue;
 
-    if (t === "end") {
-      const top = subgraphStack.pop();
-      if (top) top.endLine = lineIndex;
-      continue;
-    }
-
-    // Node or subgraph style: `style A fill:#...,stroke:#...`
-    const styleMatch = t.match(/^style\s+([A-Za-z0-9_-]+)\s+(.+)$/);
-    if (styleMatch) {
-      const targetId = styleMatch[1]!;
-      const props = parseStyleProps(styleMatch[2]!);
-      const node = nodeMap.get(targetId);
-      if (node) {
-        node.style = { ...node.style, ...props };
-        node.styleLineIndex = lineIndex;
-      } else {
-        const sg = subgraphs.find((s) => s.id === targetId);
-        if (sg) {
-          sg.style = { ...sg.style, ...props };
-          sg.styleLineIndex = lineIndex;
+      // Subgraph start
+      const sgMatch = t.match(/^subgraph\s+(.+)$/i);
+      if (sgMatch) {
+        const rest = sgMatch[1]!.trim();
+        let id = `sg${subgraphs.length + 1}`;
+        let title = rest;
+        const bracketMatch = rest.match(/^([\p{L}\p{N}_-]+)\s*\[(.+)\]$/u);
+        if (bracketMatch) {
+          id = bracketMatch[1]!;
+          title = stripOptionalQuotes(bracketMatch[2]!);
+        } else if (rest.startsWith('"') && rest.endsWith('"')) {
+          title = stripOptionalQuotes(rest);
+          id = title.replace(/[^\p{L}\p{N}_]+/gu, "_") || id;
+        } else {
+          id = rest.split(/\s+/)[0]!;
+          title = rest;
         }
+        const parent = subgraphStack.length > 0 ? subgraphStack[subgraphStack.length - 1]!.id : null;
+        const sg: FlowchartSubgraph = {
+          id,
+          title,
+          startLine: lineIndex,
+          endLine: lines.length - 1,
+          parentId: parent,
+          nodeIds: [],
+        };
+        subgraphs.push(sg);
+        subgraphStack.push(sg);
+        continue;
       }
-      continue;
-    }
 
-    // Link style: `linkStyle 0 stroke:#...,stroke-width:2px`
-    const linkStyleMatch = t.match(/^linkStyle\s+(\d+)\s+(.+)$/);
-    if (linkStyleMatch) {
-      const idx = Number.parseInt(linkStyleMatch[1]!, 10);
-      const props = parseLinkStyleProps(linkStyleMatch[2]!);
-      const edge = edges[idx];
-      if (edge) {
-        edge.linkStyle = { ...edge.linkStyle, ...props };
-        edge.linkStyleLineIndex = lineIndex;
+      if (t === "end") {
+        const top = subgraphStack.pop();
+        if (top) top.endLine = lineIndex;
+        continue;
       }
-      continue;
-    }
 
-    // Skip directives we don't turn into nodes.
-    const firstWord = t.split(/\s+/)[0] ?? "";
-    if (RESERVED_FLOWCHART_KEYWORDS.has(firstWord)) continue;
+      // Node or subgraph style: `style A fill:#...,stroke:#...`
+      const styleMatch = t.match(/^style\s+([\p{L}\p{N}_-]+)\s+(.+)$/u);
+      if (styleMatch) {
+        const targetId = styleMatch[1]!;
+        const props = parseStyleProps(styleMatch[2]!);
+        const node = nodeMap.get(targetId);
+        if (node) {
+          node.style = { ...node.style, ...props };
+          node.styleLineIndex = lineIndex;
+        } else {
+          const sg = subgraphs.find((s) => s.id === targetId);
+          if (sg) {
+            sg.style = { ...sg.style, ...props };
+            sg.styleLineIndex = lineIndex;
+          }
+        }
+        continue;
+      }
 
-    const currentSubgraph = subgraphStack.length > 0 ? subgraphStack[subgraphStack.length - 1]!.id : null;
+      // Link style: `linkStyle 0 stroke:#...,stroke-width:2px`
+      const linkStyleMatch = t.match(/^linkStyle\s+(\d+)\s+(.+)$/);
+      if (linkStyleMatch) {
+        const idx = Number.parseInt(linkStyleMatch[1]!, 10);
+        const props = parseLinkStyleProps(linkStyleMatch[2]!);
+        const edge = edges[idx];
+        if (edge) {
+          edge.linkStyle = { ...edge.linkStyle, ...props };
+          edge.linkStyleLineIndex = lineIndex;
+        }
+        continue;
+      }
 
-    // Parse node (and any chained edges) on this line.
-    const firstNode = readNodeTokenAt(line, 0);
-    if (!firstNode) continue;
-    registerNode(firstNode, lineIndex, currentSubgraph);
+      // Skip directives we don't turn into nodes.
+      const firstWord = t.split(/\s+/)[0] ?? "";
+      if (RESERVED_FLOWCHART_KEYWORDS.has(firstWord)) continue;
 
-    let prev = firstNode;
-    let cursor = firstNode.endCol;
-    while (cursor < line.length) {
-      const op = readEdgeOperatorAt(line, cursor);
-      if (!op) break;
-      const next = readNodeTokenAt(line, op.endCol);
-      if (!next) break;
-      registerNode(next, lineIndex, currentSubgraph);
-      edges.push({
-        index: edges.length,
-        from: prev.id,
-        to: next.id,
-        label: op.label,
-        lineStyle: op.lineStyle,
-        arrowhead: op.arrowhead,
-        lineIndex,
-        opStartCol: op.startCol,
-        opEndCol: op.endCol,
-      });
-      prev = next;
-      cursor = next.endCol;
+      const currentSubgraph = subgraphStack.length > 0 ? subgraphStack[subgraphStack.length - 1]!.id : null;
+
+      // Parse node group (supports `&` multi-node links like `A & B --> C & D`) and any chained edges in this statement.
+      let prevGroup = readNodeGroupAt(stmt.text, 0);
+      if (!prevGroup) continue;
+      for (const tok of prevGroup.nodes) {
+        registerNode(tok, lineIndex, stmt.offset, currentSubgraph);
+      }
+
+      let cursor = prevGroup.endCol;
+      while (cursor < stmt.text.length) {
+        const op = readEdgeOperatorAt(stmt.text, cursor);
+        if (!op) break;
+        const nextGroup = readNodeGroupAt(stmt.text, op.endCol);
+        if (!nextGroup) break;
+        for (const tok of nextGroup.nodes) {
+          registerNode(tok, lineIndex, stmt.offset, currentSubgraph);
+        }
+        const expandedFromAmpersand = prevGroup.nodes.length > 1 || nextGroup.nodes.length > 1;
+        for (const src of prevGroup.nodes) {
+          for (const dst of nextGroup.nodes) {
+            edges.push({
+              index: edges.length,
+              from: src.id,
+              to: dst.id,
+              label: op.label,
+              lineStyle: op.lineStyle,
+              arrowhead: op.arrowhead,
+              ...(op.edgeId ? { edgeId: op.edgeId } : {}),
+              ...(expandedFromAmpersand ? { expandedFromAmpersand: true } : {}),
+              lineIndex,
+              opStartCol: stmt.offset + op.startCol,
+              opEndCol: stmt.offset + op.endCol,
+            });
+          }
+        }
+        prevGroup = nextGroup;
+        cursor = nextGroup.endCol;
+      }
     }
   }
 
   // Second pass: link any `style` / `linkStyle` lines that appeared before declarations.
   for (let lineIndex = first.index + 1; lineIndex < lines.length; lineIndex++) {
-    const t = stripInlineComment(lines[lineIndex]!).replace(/;\s*$/, "").trim();
-    const styleMatch = t.match(/^style\s+([A-Za-z0-9_-]+)\s+(.+)$/);
-    if (styleMatch) {
-      const node = nodeMap.get(styleMatch[1]!);
-      if (node && node.styleLineIndex === undefined) {
-        node.style = { ...node.style, ...parseStyleProps(styleMatch[2]!) };
-        node.styleLineIndex = lineIndex;
+    for (const stmt of splitLineStatements(stripInlineComment(lines[lineIndex]!))) {
+      const t = stmt.text.trim();
+      const styleMatch = t.match(/^style\s+([\p{L}\p{N}_-]+)\s+(.+)$/u);
+      if (styleMatch) {
+        const node = nodeMap.get(styleMatch[1]!);
+        if (node && node.styleLineIndex === undefined) {
+          node.style = { ...node.style, ...parseStyleProps(styleMatch[2]!) };
+          node.styleLineIndex = lineIndex;
+        }
+        continue;
       }
-      continue;
-    }
-    const linkStyleMatch = t.match(/^linkStyle\s+(\d+)\s+(.+)$/);
-    if (linkStyleMatch) {
-      const idx = Number.parseInt(linkStyleMatch[1]!, 10);
-      const edge = edges[idx];
-      if (edge && edge.linkStyleLineIndex === undefined) {
-        edge.linkStyle = { ...edge.linkStyle, ...parseLinkStyleProps(linkStyleMatch[2]!) };
-        edge.linkStyleLineIndex = lineIndex;
+      const linkStyleMatch = t.match(/^linkStyle\s+(\d+)\s+(.+)$/);
+      if (linkStyleMatch) {
+        const idx = Number.parseInt(linkStyleMatch[1]!, 10);
+        const edge = edges[idx];
+        if (edge && edge.linkStyleLineIndex === undefined) {
+          edge.linkStyle = { ...edge.linkStyle, ...parseLinkStyleProps(linkStyleMatch[2]!) };
+          edge.linkStyleLineIndex = lineIndex;
+        }
       }
     }
   }
@@ -1833,14 +1688,8 @@ function detectIndent(lines: string[], startAfter: number): string {
 function insertBeforeFooter(lines: string[], newLines: string[]): string[] {
   const out = [...lines];
   let insertAt = out.length;
-  // Insert before trailing blank lines and before any `%% openidea-layout:` footer line.
+  // Insert before trailing blank lines.
   while (insertAt > 0 && out[insertAt - 1]!.trim() === "") insertAt--;
-  for (let i = 0; i < out.length; i++) {
-    if (out[i]!.trim().startsWith(LAYOUT_COMMENT_PREFIX)) {
-      insertAt = Math.min(insertAt, i);
-      break;
-    }
-  }
   out.splice(insertAt, 0, ...newLines);
   return out;
 }
@@ -1881,20 +1730,7 @@ export function setFlowchartDirection(source: string, direction: FlowchartDirect
       }
     }
   }
-  const next = lines.join("\n");
-  // Drop pinned absolute positions and cluster rects when changing diagram orientation so Dagre re-orients cleanly.
-  const layout = parseMermaidLayout(next);
-  if (
-    (layout.pos && Object.keys(layout.pos).length > 0) ||
-    (layout.clusters && Object.keys(layout.clusters).length > 0)
-  ) {
-    return writeMermaidLayout(next, {
-      nodes: layout.nodes,
-      ...(layout.size ? { size: layout.size } : {}),
-      ...(layout.edges ? { edges: layout.edges } : {}),
-    });
-  }
-  return next;
+  return lines.join("\n");
 }
 
 export function addFlowchartNode(
@@ -2029,14 +1865,70 @@ export function setFlowchartNodeStyle(
   return insertBeforeFooter(lines, [styleLine]).join("\n");
 }
 
+function rewriteEdgeLineExpandingAmpersand(
+  model: FlowchartModel,
+  lines: string[],
+  edgeLineIndex: number,
+  mapEdge: (e: FlowchartEdge) => {
+    from: string;
+    to: string;
+    lineStyle: FlowchartEdgeLineStyle;
+    arrowhead: FlowchartEdgeArrowhead;
+    label: string;
+    edgeId?: string;
+  } | null,
+): string[] {
+  const nextLines = [...lines];
+  const rawLine = nextLines[edgeLineIndex]!;
+  const indent = rawLine.match(/^(\s*)/)?.[1] ?? detectIndent(nextLines, model.headerLineIndex);
+  const sameLineEdges = model.edges.filter((e) => e.lineIndex === edgeLineIndex);
+
+  // Preserve explicit shape/label declarations for any node originally declared on this edge line.
+  const hoistedDecls: string[] = [];
+  const emittedDecl = new Set<string>();
+  const hoistIfDeclaredHere = (nodeId: string) => {
+    if (emittedDecl.has(nodeId)) return;
+    const node = model.nodes.find((n) => n.id === nodeId);
+    if (!node || node.lineIndex !== edgeLineIndex || !node.explicitShape) return;
+    emittedDecl.add(nodeId);
+    hoistedDecls.push(`${indent}${formatFlowchartNodeToken(node.id, node.label, node.shape, node.rawShape)}`);
+  };
+
+  for (const e of sameLineEdges) {
+    hoistIfDeclaredHere(e.from);
+    hoistIfDeclaredHere(e.to);
+  }
+
+  const rebuiltEdges: string[] = [];
+  for (const e of sameLineEdges) {
+    const mapped = mapEdge(e);
+    if (!mapped) continue;
+    const op = formatFlowchartEdgeOperator(mapped.lineStyle, mapped.arrowhead, mapped.label, mapped.edgeId);
+    rebuiltEdges.push(`${indent}${mapped.from} ${op} ${mapped.to}`);
+  }
+
+  nextLines.splice(edgeLineIndex, 1, ...hoistedDecls, ...rebuiltEdges);
+  return nextLines;
+}
+
 export function renameFlowchartEdge(source: string, edgeIndex: number, newLabel: string): string {
   const model = parseFlowchart(source);
   if (!model) return source;
   const edge = model.edges[edgeIndex];
   if (!edge) return source;
   const lines = source.split("\n");
+  if (edge.expandedFromAmpersand) {
+    return rewriteEdgeLineExpandingAmpersand(model, lines, edge.lineIndex, (e) => ({
+      from: e.from,
+      to: e.to,
+      lineStyle: e.lineStyle,
+      arrowhead: e.arrowhead,
+      label: e.index === edgeIndex ? newLabel : e.label,
+      edgeId: e.edgeId,
+    })).join("\n");
+  }
   const line = lines[edge.lineIndex]!;
-  const replacement = formatFlowchartEdgeOperator(edge.lineStyle, edge.arrowhead, newLabel);
+  const replacement = formatFlowchartEdgeOperator(edge.lineStyle, edge.arrowhead, newLabel, edge.edgeId);
   lines[edge.lineIndex] = line.slice(0, edge.opStartCol) + replacement + line.slice(edge.opEndCol);
   return lines.join("\n");
 }
@@ -2051,10 +1943,20 @@ export function setFlowchartEdgeStyle(
   const edge = model.edges[edgeIndex];
   if (!edge) return source;
   const lines = source.split("\n");
-  const line = lines[edge.lineIndex]!;
   const nextStyle = patch.lineStyle ?? edge.lineStyle;
   const nextArrow = patch.arrowhead ?? edge.arrowhead;
-  const replacement = formatFlowchartEdgeOperator(nextStyle, nextArrow, edge.label);
+  if (edge.expandedFromAmpersand) {
+    return rewriteEdgeLineExpandingAmpersand(model, lines, edge.lineIndex, (e) => ({
+      from: e.from,
+      to: e.to,
+      lineStyle: e.index === edgeIndex ? nextStyle : e.lineStyle,
+      arrowhead: e.index === edgeIndex ? nextArrow : e.arrowhead,
+      label: e.label,
+      edgeId: e.edgeId,
+    })).join("\n");
+  }
+  const line = lines[edge.lineIndex]!;
+  const replacement = formatFlowchartEdgeOperator(nextStyle, nextArrow, edge.label, edge.edgeId);
   lines[edge.lineIndex] = line.slice(0, edge.opStartCol) + replacement + line.slice(edge.opEndCol);
   return lines.join("\n");
 }
@@ -2115,27 +2017,6 @@ function remapLinkStyleIndices(lines: string[], removedEdgeIndices: ReadonlySet<
   return out;
 }
 
-function remapLayoutEdges(layout: MermaidLayoutData, removedEdgeIndices: ReadonlySet<number>): MermaidLayoutData {
-  if (!layout.edges || removedEdgeIndices.size === 0) return layout;
-  const nextEdges: Record<string, MermaidEdgeLayoutEntry> = {};
-  for (const [k, entry] of Object.entries(layout.edges)) {
-    const oldIdx = Number.parseInt(k, 10);
-    if (Number.isNaN(oldIdx) || removedEdgeIndices.has(oldIdx)) continue;
-    let shift = 0;
-    for (const removed of removedEdgeIndices) {
-      if (removed < oldIdx) shift++;
-    }
-    nextEdges[String(oldIdx - shift)] = entry;
-  }
-  return {
-    nodes: layout.nodes,
-    ...(layout.pos ? { pos: layout.pos } : {}),
-    ...(layout.size ? { size: layout.size } : {}),
-    ...(layout.clusters ? { clusters: layout.clusters } : {}),
-    ...(Object.keys(nextEdges).length > 0 ? { edges: nextEdges } : {}),
-  };
-}
-
 export function rewireFlowchartEdge(source: string, edgeIndex: number, patch: { from?: string; to?: string }): string {
   const model = parseFlowchart(source);
   if (!model) return source;
@@ -2147,35 +2028,14 @@ export function rewireFlowchartEdge(source: string, edgeIndex: number, patch: { 
   if (nextFrom === edge.from && nextTo === edge.to) return source;
 
   const lines = source.split("\n");
-  const rawLine = lines[edge.lineIndex]!;
-  const indent = rawLine.match(/^(\s*)/)?.[1] ?? detectIndent(lines, model.headerLineIndex);
-  const sameLineEdges = model.edges.filter((e) => e.lineIndex === edge.lineIndex);
-
-  // Preserve explicit shape/label declarations for any node originally declared on this edge line.
-  const hoistedDecls: string[] = [];
-  const emittedDecl = new Set<string>();
-  const hoistIfDeclaredHere = (nodeId: string) => {
-    if (emittedDecl.has(nodeId)) return;
-    const node = model.nodes.find((n) => n.id === nodeId);
-    if (!node || node.lineIndex !== edge.lineIndex || !node.explicitShape) return;
-    emittedDecl.add(nodeId);
-    hoistedDecls.push(`${indent}${formatFlowchartNodeToken(node.id, node.label, node.shape)}`);
-  };
-
-  for (const e of sameLineEdges) {
-    hoistIfDeclaredHere(e.from);
-    hoistIfDeclaredHere(e.to);
-  }
-
-  const rebuiltEdges = sameLineEdges.map((e) => {
-    const f = e.index === edgeIndex ? nextFrom : e.from;
-    const t = e.index === edgeIndex ? nextTo : e.to;
-    const op = formatFlowchartEdgeOperator(e.lineStyle, e.arrowhead, e.label);
-    return `${indent}${f} ${op} ${t}`;
-  });
-
-  lines.splice(edge.lineIndex, 1, ...hoistedDecls, ...rebuiltEdges);
-  return lines.join("\n");
+  return rewriteEdgeLineExpandingAmpersand(model, lines, edge.lineIndex, (e) => ({
+    from: e.index === edgeIndex ? nextFrom : e.from,
+    to: e.index === edgeIndex ? nextTo : e.to,
+    lineStyle: e.lineStyle,
+    arrowhead: e.arrowhead,
+    label: e.label,
+    edgeId: e.edgeId,
+  })).join("\n");
 }
 
 export function reverseFlowchartEdge(source: string, edgeIndex: number): string {
@@ -2183,22 +2043,7 @@ export function reverseFlowchartEdge(source: string, edgeIndex: number): string 
   if (!model) return source;
   const edge = model.edges[edgeIndex];
   if (!edge || edge.from === edge.to) return source;
-
-  let next = rewireFlowchartEdge(source, edgeIndex, { from: edge.to, to: edge.from });
-  const layout = parseMermaidLayout(next);
-  const existing = layout.edges?.[String(edgeIndex)];
-  if (existing) {
-    const norm = normalizeEdgeLayout(existing);
-    if (norm && (norm.fromPort || norm.toPort)) {
-      layout.edges![String(edgeIndex)] = {
-        ...norm,
-        fromPort: norm.toPort,
-        toPort: norm.fromPort,
-      };
-      next = writeMermaidLayout(next, layout);
-    }
-  }
-  return next;
+  return rewireFlowchartEdge(source, edgeIndex, { from: edge.to, to: edge.from });
 }
 
 export function deleteFlowchartEdge(source: string, edgeIndex: number): string {
@@ -2207,45 +2052,19 @@ export function deleteFlowchartEdge(source: string, edgeIndex: number): string {
   const edge = model.edges[edgeIndex];
   if (!edge) return source;
 
-  const lines = source.split("\n");
-  const line = lines[edge.lineIndex]!;
-  const sameLineEdges = model.edges.filter((e) => e.lineIndex === edge.lineIndex);
-  const indent = line.match(/^(\s*)/)?.[1] ?? detectIndent(lines, model.headerLineIndex);
-
-  // Preserve explicit node declarations that only lived on this edge line.
-  const preserveDecl = (nodeId: string): string | null => {
-    const n = model.nodes.find((item) => item.id === nodeId);
-    if (!n || n.lineIndex !== edge.lineIndex || !n.explicitShape) return null;
-    // Only preserve if the node isn't referenced with explicit shape elsewhere.
-    return `${indent}${formatFlowchartNodeToken(n.id, n.label, n.shape)}`;
-  };
-
-  if (sameLineEdges.length === 1) {
-    const kept: string[] = [];
-    const fromDecl = preserveDecl(edge.from);
-    const toDecl = preserveDecl(edge.to);
-    if (fromDecl) kept.push(fromDecl);
-    if (toDecl) kept.push(toDecl);
-    lines.splice(edge.lineIndex, 1, ...kept);
-  } else {
-    // Chained line like `A --> B --> C`: split into remaining edges on separate lines.
-    const replacements: string[] = [];
-    const fromDecl = preserveDecl(edge.from);
-    const toDecl = preserveDecl(edge.to);
-    if (fromDecl) replacements.push(fromDecl);
-    if (toDecl) replacements.push(toDecl);
-    for (const e of sameLineEdges) {
-      if (e.index === edgeIndex) continue;
-      const op = formatFlowchartEdgeOperator(e.lineStyle, e.arrowhead, e.label);
-      replacements.push(`${indent}${e.from} ${op} ${e.to}`);
-    }
-    lines.splice(edge.lineIndex, 1, ...replacements);
-  }
-
-  const removedSet = new Set([edgeIndex]);
-  const remapped = remapLinkStyleIndices(lines, removedSet).join("\n");
-  const layout = remapLayoutEdges(parseMermaidLayout(remapped), removedSet);
-  return writeMermaidLayout(remapped, layout);
+  const lines = rewriteEdgeLineExpandingAmpersand(model, source.split("\n"), edge.lineIndex, (e) =>
+    e.index === edgeIndex
+      ? null
+      : {
+          from: e.from,
+          to: e.to,
+          lineStyle: e.lineStyle,
+          arrowhead: e.arrowhead,
+          label: e.label,
+          edgeId: e.edgeId,
+        },
+  );
+  return remapLinkStyleIndices(lines, new Set([edgeIndex])).join("\n");
 }
 
 export function deleteFlowchartNodes(source: string, nodeIds: readonly string[]): string {
@@ -2266,7 +2085,7 @@ export function deleteFlowchartNodes(source: string, nodeIds: readonly string[])
     const trimmed = stripInlineComment(raw).replace(/;\s*$/, "").trim();
 
     // Drop `style <deletedId> ...`
-    const styleMatch = trimmed.match(/^style\s+([A-Za-z0-9_-]+)\s+/);
+    const styleMatch = trimmed.match(/^style\s+([\p{L}\p{N}_-]+)\s+/u);
     if (styleMatch && targetSet.has(styleMatch[1]!)) continue;
 
     // Check if this line has edges.
@@ -2286,11 +2105,11 @@ export function deleteFlowchartNodes(source: string, nodeIds: readonly string[])
         for (const id of touchedSurvivors) {
           const n = model.nodes.find((item) => item.id === id);
           if (n && n.lineIndex === i && n.explicitShape) {
-            nextLines.push(`${lineIndent}${formatFlowchartNodeToken(n.id, n.label, n.shape)}`);
+            nextLines.push(`${lineIndent}${formatFlowchartNodeToken(n.id, n.label, n.shape, n.rawShape)}`);
           }
         }
         for (const e of survivingEdges) {
-          const op = formatFlowchartEdgeOperator(e.lineStyle, e.arrowhead, e.label);
+          const op = formatFlowchartEdgeOperator(e.lineStyle, e.arrowhead, e.label, e.edgeId);
           nextLines.push(`${lineIndent}${e.from} ${op} ${e.to}`);
         }
       }
@@ -2306,39 +2125,7 @@ export function deleteFlowchartNodes(source: string, nodeIds: readonly string[])
     nextLines.push(raw);
   }
 
-  const remapped = remapLinkStyleIndices(nextLines, removedEdges).join("\n");
-  const prevLayout = parseMermaidLayout(remapped);
-  const nextNodesLayout: Record<string, [number, number]> = {};
-  for (const [id, pt] of Object.entries(prevLayout.nodes)) {
-    if (!targetSet.has(id)) nextNodesLayout[id] = pt;
-  }
-  let nextPosLayout: Record<string, [number, number]> | undefined;
-  if (prevLayout.pos) {
-    const filteredPos: Record<string, [number, number]> = {};
-    for (const [id, pt] of Object.entries(prevLayout.pos)) {
-      if (!targetSet.has(id)) filteredPos[id] = pt;
-    }
-    if (Object.keys(filteredPos).length > 0) nextPosLayout = filteredPos;
-  }
-  let nextSizeLayout: Record<string, [number, number]> | undefined;
-  if (prevLayout.size) {
-    const filteredSize: Record<string, [number, number]> = {};
-    for (const [id, sz] of Object.entries(prevLayout.size)) {
-      if (!targetSet.has(id)) filteredSize[id] = sz;
-    }
-    if (Object.keys(filteredSize).length > 0) nextSizeLayout = filteredSize;
-  }
-  const nextLayout = remapLayoutEdges(
-    {
-      nodes: nextNodesLayout,
-      ...(nextPosLayout ? { pos: nextPosLayout } : {}),
-      ...(nextSizeLayout ? { size: nextSizeLayout } : {}),
-      ...(prevLayout.clusters ? { clusters: prevLayout.clusters } : {}),
-      ...(prevLayout.edges ? { edges: prevLayout.edges } : {}),
-    },
-    removedEdges,
-  );
-  return writeMermaidLayout(remapped, nextLayout);
+  return remapLinkStyleIndices(nextLines, removedEdges).join("\n");
 }
 
 export function duplicateFlowchartNodes(
@@ -2379,24 +2166,6 @@ export function duplicateFlowchartNodes(
     }
   }
 
-  // Offset duplicated nodes slightly if layout offsets exist and preserve custom sizes.
-  const layout = parseMermaidLayout(current);
-  let touchedLayout = false;
-  for (const [origId, copyId] of idMap) {
-    const pt = layout.nodes[origId];
-    if (pt) {
-      layout.nodes[copyId] = [pt[0] + 32, pt[1] + 32];
-      touchedLayout = true;
-    }
-    const sz = layout.size?.[origId];
-    if (sz) {
-      layout.size = { ...(layout.size ?? {}), [copyId]: [sz[0], sz[1]] };
-      touchedLayout = true;
-    }
-  }
-  if (touchedLayout) {
-    current = writeMermaidLayout(current, layout);
-  }
   return { source: current, newIds };
 }
 
@@ -2533,17 +2302,7 @@ export function ungroupFlowchartSubgraph(source: string, subgraphId: string): st
     nextLines.push(line);
   }
 
-  const ungrouped = nextLines.join("\n");
-  const layout = parseMermaidLayout(ungrouped);
-  if (layout.clusters?.[subgraphId]) {
-    const nextClusters = { ...layout.clusters };
-    delete nextClusters[subgraphId];
-    return writeMermaidLayout(ungrouped, {
-      ...layout,
-      ...(Object.keys(nextClusters).length > 0 ? { clusters: nextClusters } : { clusters: undefined }),
-    });
-  }
-  return ungrouped;
+  return nextLines.join("\n");
 }
 
 export function deleteFlowchartSubgraph(source: string, subgraphId: string): string {
@@ -2587,17 +2346,6 @@ export function deleteFlowchartSubgraph(source: string, subgraphId: string): str
     current = nextLines.join("\n");
   }
 
-  const layout = parseMermaidLayout(current);
-  if (layout.clusters) {
-    const nextClusters: Record<string, [number, number, number, number]> = {};
-    for (const [id, rect] of Object.entries(layout.clusters)) {
-      if (!targetSgs.has(id)) nextClusters[id] = rect;
-    }
-    return writeMermaidLayout(current, {
-      ...layout,
-      ...(Object.keys(nextClusters).length > 0 ? { clusters: nextClusters } : { clusters: undefined }),
-    });
-  }
   return current;
 }
 
@@ -2654,7 +2402,8 @@ export function moveNodeToSubgraph(source: string, nodeId: string, targetSubgrap
           .join("\n");
         const preserveLines: string[] = [];
         for (const otherId of keepMembersInOld) {
-          const otherRe = new RegExp(`\\b${otherId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+          const escapedOther = otherId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const otherRe = new RegExp(`(?:^|[^\\p{L}\\p{N}_-])${escapedOther}(?:$|[^\\p{L}\\p{N}_-])`, "u");
           if (!otherRe.test(remainingOldText)) {
             preserveLines.push(`${sgIndent}${otherId}`);
           }

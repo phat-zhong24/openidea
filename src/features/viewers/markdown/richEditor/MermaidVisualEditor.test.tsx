@@ -4,7 +4,6 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { _addEditor, _removeEditor, type TextEditorHandle } from "@/editor/api";
 import { useProject } from "@/platform/project";
-import { applyMermaidLayoutToSvg, shouldApplyMermaidLayout } from "../mermaidLayout";
 import { sanitizeMermaidInlineHtml, setPlainTextSelection } from "../mermaidRichLabel";
 import { useLiveMarkdown } from "../live";
 import { parseFlowchart } from "../mermaidVisualModel";
@@ -46,17 +45,14 @@ function renderMockMermaidSvg(src: string): string {
     )
     .join("");
 
-  const wrap = document.createElement("div");
-  wrap.innerHTML =
+  return (
     `<svg viewBox="0 0 500 200" width="500" height="200">` +
     `<g class="clusters">${subgraphsSvg}</g>` +
     `<g class="edgePaths">${edgesSvg}</g>` +
     `<g class="edgeLabels">${labelsSvg}</g>` +
     `<g class="nodes">${nodesSvg}</g>` +
-    `</svg>`;
-  const svg = wrap.querySelector("svg")!;
-  if (shouldApplyMermaidLayout(src)) applyMermaidLayoutToSvg(svg, src);
-  return wrap.innerHTML;
+    `</svg>`
+  );
 }
 
 vi.mock("../mermaid", () => ({
@@ -330,7 +326,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     await waitFor(() => expect(view.state.doc.toString()).toContain("C[New node]"));
   });
 
-  it("supports Phase 2 drag-to-reposition, drag-to-connect ports, edge bend handles, marquee multi-select, Reset to Auto, and Expanded Focus Canvas", async () => {
+  it("supports drag-to-connect ports with Shape Auto-Prompt, Expanded Focus Canvas, and emits strictly standard Mermaid 12.4.1 with zero custom comments", async () => {
     const doc = "```mermaid\nflowchart LR\n  A[API] --> B[DB]\n```\n";
     const { view, rendered } = mountDoc(doc);
 
@@ -344,37 +340,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     });
     mockSvgBounds(overlay);
 
-    // 1. Drag node B by (+60, +30) -> persists %% openidea-layout:
-    const hitB = overlay.querySelector<SVGRectElement>('[data-hit-node="B"]')!;
-    fireEvent.pointerDown(hitB, { button: 0, clientX: 220, clientY: 80 });
-    fireEvent.pointerMove(overlay, { button: 0, clientX: 280, clientY: 110 });
-    fireEvent.pointerUp(overlay, { button: 0, clientX: 280, clientY: 110 });
-
-    await waitFor(() => {
-      expect(view.state.doc.toString()).toContain("%% openidea-layout:");
-      expect(view.state.doc.toString()).toContain('"B":[60,30]');
-    });
-    expect(screen.getByText("Custom layout")).toBeInTheDocument();
-
-    // 2. Drag edge 0 bend handle -> persists edge control point
-    fireEvent.pointerDown(overlay.querySelector('[data-hit-edge="0"]')!, { button: 0, clientX: 150, clientY: 80 });
-    fireEvent.pointerUp(overlay, { button: 0, clientX: 150, clientY: 80 });
-    const bendHandle = await waitFor(() => {
-      const h = overlay.querySelector<SVGCircleElement>('[data-bend-edge="0"]');
-      expect(h).not.toBeNull();
-      return h!;
-    });
-    fireEvent.pointerDown(bendHandle, { button: 0, clientX: 150, clientY: 80 });
-    fireEvent.pointerMove(overlay, { button: 0, clientX: 170, clientY: 140 });
-    fireEvent.pointerUp(overlay, { button: 0, clientX: 170, clientY: 140 });
-    await waitFor(() => expect(view.state.doc.toString()).toContain('"edges":{"0":[170,140]}'));
-
-    // 3. Reset to Auto removes %% openidea-layout:
-    fireEvent.click(screen.getByRole("button", { name: "Reset to Auto" }));
-    await waitFor(() => expect(view.state.doc.toString()).not.toContain("%% openidea-layout:"));
-    expect(screen.getByText("Auto layout")).toBeInTheDocument();
-
-    // 4. Drag port from node A to empty canvas opens Lucidchart Shape Auto-Prompt -> pick Rectangle -> spawns connected child node C
+    // 1. Drag port from node A to empty canvas opens Shape Auto-Prompt -> pick Rectangle -> spawns connected child node C
     fireEvent.pointerDown(overlay.querySelector('[data-hit-node="A"]')!, { button: 0, clientX: 80, clientY: 80 });
     fireEvent.pointerUp(overlay, { button: 0, clientX: 80, clientY: 80 });
     const portA = await waitFor(() => {
@@ -388,11 +354,13 @@ describe("MermaidVisualEditor in Live Preview", () => {
     const promptDialog = await waitFor(() => screen.getByRole("dialog", { name: "Insert shape" }));
     fireEvent.click(within(promptDialog).getByRole("button", { name: "Rectangle" }));
     await waitFor(() => {
-      expect(view.state.doc.toString()).toContain("C[New node]");
-      expect(view.state.doc.toString()).toContain("A --> C");
+      const text = view.state.doc.toString();
+      expect(text).toContain("C[New node]");
+      expect(text).toContain("A --> C");
+      expect(text).not.toContain("openidea-layout");
     });
 
-    // 5. Open Expanded Focus Canvas -> left Shapes rail (no duplicate Add node in top bar), bottom-right viewport HUD, live source drawer + non-destructive syntax error handling
+    // 2. Open Expanded Focus Canvas -> left Shapes rail (no duplicate Add node in top bar), bottom-right viewport HUD, live source drawer + non-destructive syntax error handling
     fireEvent.click(screen.getByRole("button", { name: "Expand diagram" }));
     const dialog = await waitFor(() => screen.getByRole("dialog", { name: "Mermaid visual editor" }));
     expect(dialog).toBeInTheDocument();
@@ -406,7 +374,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.click(within(leftRail).getByRole("button", { name: "Hexagon" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("D{{New node}}"));
 
-    // Node inspector in Expanded Canvas uses collapsed Change shape dropdown (never duplicating the 9 left-rail shapes)
+    // Node inspector in Expanded Canvas uses collapsed Change shape dropdown (never duplicating the left-rail shapes)
     const expandedInspector = within(dialog).getByRole("region", { name: "Node properties" });
     expect(within(expandedInspector).getByRole("button", { name: "Change shape" })).toBeInTheDocument();
     expect(within(expandedInspector).queryByRole("menuitemradio", { name: "Diamond" })).toBeNull();
@@ -496,7 +464,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     expect(screen.getByRole("button", { name: "Expand diagram" })).toBeInTheDocument();
   });
 
-  it("supports modeless hover-port connecting (no Connect button), pins node positions, Route styles, Reverse, endpoint rewiring, and auto-saves inline labels on tap-away", async () => {
+  it("supports modeless hover-port connecting (no Connect button), Reverse, endpoint rewiring, and auto-saves inline labels on tap-away without custom layout comments", async () => {
     const doc = ["```mermaid", "flowchart LR", "  A[Client] --> B[API]", "  C[Cache]", "```", ""].join("\n");
     const { view, rendered } = mountDoc(doc);
 
@@ -523,7 +491,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
       toJSON: () => ({}),
     } as DOMRect);
 
-    // 1. Modeless Lucidchart-style port drag: hover/select A -> drag east port to C -> adds A --> C AND pins existing node positions
+    // 1. Modeless port drag: select A -> drag east port to C -> adds pure Mermaid `A --> C`
     const hitA = overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!;
     fireEvent.pointerDown(hitA, { button: 0, clientX: 80, clientY: 80 });
     fireEvent.pointerUp(hitA, { button: 0, clientX: 80, clientY: 80 });
@@ -540,27 +508,19 @@ describe("MermaidVisualEditor in Live Preview", () => {
     await waitFor(() => {
       const text = view.state.doc.toString();
       expect(text).toContain("A --> C");
-      expect(text).toContain('"pos":{"A":[80,80],"B":[220,80],"C":[360,80]}');
+      expect(text).not.toContain("openidea-layout");
     });
 
-    // 2. Select edge 0 (A --> B) -> switch Route to Straight, then Elbow, then Reverse direction
+    // 2. Select edge 0 (A --> B) -> Reverse direction
     const hitEdge0 = overlay.querySelector<SVGPathElement>('[data-hit-edge="0"]')!;
     fireEvent.pointerDown(hitEdge0, { button: 0, clientX: 150, clientY: 80 });
     fireEvent.pointerUp(hitEdge0, { button: 0, clientX: 150, clientY: 80 });
 
     const edgeInspector = await waitFor(() => rendered.container.querySelector('[data-mermaid-inspector="edge"]')!);
-    fireEvent.click(within(edgeInspector as HTMLElement).getByRole("button", { name: "Route" }));
-    fireEvent.click(within(edgeInspector as HTMLElement).getByRole("button", { name: "Straight" }));
-    await waitFor(() => expect(view.state.doc.toString()).toContain('"route":"straight"'));
-
-    fireEvent.click(within(edgeInspector as HTMLElement).getByRole("button", { name: "Route" }));
-    fireEvent.click(within(edgeInspector as HTMLElement).getByRole("button", { name: "Elbow" }));
-    await waitFor(() => expect(view.state.doc.toString()).toContain('"route":"elbow"'));
-
     fireEvent.click(within(edgeInspector as HTMLElement).getByRole("button", { name: "Reverse" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("B --> A"));
 
-    // 3. Drag edge 0's `to` endpoint handle (currently pointing to A) onto node C's west side -> rewires B --> C with explicit toPort
+    // 3. Drag edge 0's `to` endpoint handle (currently pointing to A) onto node C -> rewires B --> C
     const toHandle = await waitFor(() => {
       const h = overlay.querySelector<SVGCircleElement>('[data-endpoint-edge="0"][data-endpoint-end="to"]');
       expect(h).not.toBeNull();
@@ -580,7 +540,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     await waitFor(() => {
       const text = view.state.doc.toString();
       expect(text).toContain("B --> C");
-      expect(text).toContain('"toPort":"w"');
+      expect(text).not.toContain("openidea-layout");
     });
 
     // 4. Double-click node A, edit its label, then tap node B -> exits inline edit mode AND saves the new label
@@ -611,7 +571,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     });
   });
 
-  it("supports Lucidchart Phases A-C: Quick-Add port click, drop Shape Auto-Prompt, Type-to-Edit, Smart Line attach, right-click menu, Arrow nudge, Alt+drag duplicate, Cmd+A, and Align/Distribute", async () => {
+  it("supports Quick-Add port click, Type-to-Edit, port connect, right-click menu, Cmd+A, and Alt+drag duplicate with pure Mermaid syntax", async () => {
     const doc = ["```mermaid", "flowchart LR", "  A[Start] --> B[Middle]", "  C[End]", "```", ""].join("\n");
     const { view, rendered } = mountDoc(doc);
 
@@ -626,7 +586,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     mockSvgBounds(overlay);
     const rootEl = rendered.container.querySelector<HTMLElement>("[data-mermaid-visual-editor]")!;
 
-    // 1. Phase A — Type-to-Edit: select A and press "G" -> immediately opens inline editor seeded with "G"
+    // 1. Type-to-Edit: select A and press "G" -> immediately opens inline editor seeded with "G"
     const hitA = overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!;
     fireEvent.pointerDown(hitA, { button: 0, clientX: 80, clientY: 80 });
     fireEvent.pointerUp(hitA, { button: 0, clientX: 80, clientY: 80 });
@@ -637,7 +597,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.keyDown(typeInput, { key: "Enter", metaKey: true });
     await waitFor(() => expect(view.state.doc.toString()).toContain("A[Gateway]"));
 
-    // 2. Phase A — Quick-Add: hover A's south port -> shows ghost preview; single-click -> spawns connected node D & focuses inline label
+    // 2. Quick-Add: hover A's south port -> shows ghost preview; single-click -> spawns connected node D & focuses inline label
     const portAS = await waitFor(() => {
       const p = overlay.querySelector<SVGCircleElement>('[data-port-node="A"][data-port-side="s"]');
       expect(p).not.toBeNull();
@@ -656,11 +616,10 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.keyDown(quickInput, { key: "Enter", metaKey: true });
     await waitFor(() => {
       expect(view.state.doc.toString()).toContain("D[Audit]");
-      // Quick-Add ghost preview must never stay stuck after port interaction completes.
       expect(overlay.querySelector("[data-mermaid-quick-add-preview]")).toBeNull();
     });
 
-    // 3. Phase B — Smart Line vs Pinned Port: drag B's east port to C's interior center -> omits toPort (Smart Line)
+    // 3. Port drag from B to C connects B --> C
     const hitB = overlay.querySelector<SVGRectElement>('[data-hit-node="B"]')!;
     fireEvent.pointerDown(hitB, { button: 0, clientX: 220, clientY: 80 });
     fireEvent.pointerUp(hitB, { button: 0, clientX: 220, clientY: 80 });
@@ -678,55 +637,32 @@ describe("MermaidVisualEditor in Live Preview", () => {
     await waitFor(() => {
       const text = view.state.doc.toString();
       expect(text).toContain("B --> C");
-      expect(text).not.toContain('"toPort"');
+      expect(text).not.toContain("openidea-layout");
     });
 
-    // 4. Phase B — Right-click context menu on edge 0 -> Reverse flips A --> B to B --> A
+    // 4. Right-click context menu on edge 0 -> Reverse flips A --> B to B --> A
     const edge0 = overlay.querySelector<SVGPathElement>('[data-hit-edge="0"]')!;
     fireEvent.contextMenu(edge0, toClient(150, 80));
     const menu = await waitFor(() => screen.getByRole("menu"));
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Reverse" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("B --> A"));
 
-    // 5. Phase C — Arrow / Shift+Arrow nudge + Cmd+A select all + Multi-select Align & Distribute
+    // 5. Cmd+A selects all nodes -> Option/Alt+drag duplicates all selected nodes + internal edges cleanly
     fireEvent.keyDown(rootEl, { key: "a", metaKey: true });
-    const nodeInspector = await waitFor(() => rendered.container.querySelector('[data-mermaid-inspector="node"]')!);
-    expect(within(nodeInspector as HTMLElement).getByRole("button", { name: "Align top" })).toBeInTheDocument();
-    expect(
-      within(nodeInspector as HTMLElement).getByRole("button", { name: "Distribute horizontally" }),
-    ).toBeInTheDocument();
-
-    fireEvent.click(within(nodeInspector as HTMLElement).getByRole("button", { name: "Align top" }));
-    await waitFor(() => {
-      // Node D (which was spawned below A) now aligns to the same top Y=80 as A, B, C
-      expect(view.state.doc.toString()).toContain('"D":[80,80]');
-    });
-
-    // Nudge all selected nodes right by +8px with ArrowRight, then down by +1px with Shift+ArrowDown
-    fireEvent.keyDown(rootEl, { key: "ArrowRight" });
-    await waitFor(() => expect(view.state.doc.toString()).toContain('"A":[88,80]'));
-    fireEvent.keyDown(rootEl, { key: "ArrowDown", shiftKey: true });
-    await waitFor(() => expect(view.state.doc.toString()).toContain('"A":[88,81]'));
-
-    // 6. Phase C — Option/Alt+drag while A, B, C, D are all selected duplicates the entire group + internal edges at the drop offset
     const hitC = overlay.querySelector<SVGRectElement>('[data-hit-node="C"]')!;
-    const [vbX2, vbY2, vbW2, vbH2] = (overlay.getAttribute("viewBox") ?? "0 0 500 200").split(/\s+/).map(Number);
-    const toClient2 = (sx: number, sy: number) => ({
-      clientX: ((sx - vbX2!) / vbW2!) * 500,
-      clientY: ((sy - vbY2!) / vbH2!) * 200,
-    });
-    fireEvent.pointerDown(hitC, { button: 0, altKey: true, ...toClient2(368, 81) });
-    fireEvent.pointerMove(overlay, toClient2(368, 141));
-    fireEvent.pointerUp(overlay, toClient2(368, 141));
+    fireEvent.pointerDown(hitC, { button: 0, altKey: true, ...toClient(360, 80) });
+    fireEvent.pointerMove(overlay, toClient(360, 140));
+    fireEvent.pointerUp(overlay, toClient(360, 140));
     await waitFor(() => {
       const text = view.state.doc.toString();
       expect(text).toContain("E[Gateway]");
       expect(text).toContain("G[End]");
       expect(text).toContain("F --> G");
+      expect(text).not.toContain("openidea-layout");
     });
   });
 
-  it("supports Lucidchart canvas gaps: default Elbow connections, double-click canvas placement, Cmd+C/Cmd+V copy/paste, delete pinning, right-click blank canvas menu, and Zoom to Fit", async () => {
+  it("supports double-click canvas add, Cmd+C/Cmd+V copy/paste, right-click blank canvas menu, Zoom to Fit, and auto-exit on outside click", async () => {
     const doc = ["```mermaid", "flowchart LR", "  A[Client] --> B[Service]", "```", ""].join("\n");
     const { view, rendered } = mountDoc(doc);
 
@@ -741,7 +677,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     mockSvgBounds(overlay);
     const rootEl = rendered.container.querySelector<HTMLElement>("[data-mermaid-visual-editor]")!;
 
-    // 1. Double-click empty canvas -> places node C right at (360, 140), pins A & B, and auto-focuses inline label editor
+    // 1. Double-click empty canvas -> creates node C and auto-focuses inline label editor
     fireEvent.doubleClick(overlay, { clientX: 360, clientY: 140 });
     const inlineInput = await waitFor(() => screen.getByLabelText<HTMLElement>("Diagram label"));
     setRichLabelText(inlineInput, "Worker");
@@ -749,12 +685,10 @@ describe("MermaidVisualEditor in Live Preview", () => {
     await waitFor(() => {
       const text = view.state.doc.toString();
       expect(text).toContain("C[Worker]");
-      expect(text).toContain('"C":[360,140]');
-      expect(text).toContain('"A":[80,80]');
-      expect(text).toContain('"B":[220,80]');
+      expect(text).not.toContain("openidea-layout");
     });
 
-    // 2. Connect B -> C via port drag -> defaults to rounded Elbow route
+    // 2. Connect B -> C via port drag
     const hitB = overlay.querySelector<SVGRectElement>('[data-hit-node="B"]')!;
     fireEvent.pointerDown(hitB, { button: 0, clientX: 220, clientY: 80 });
     fireEvent.pointerUp(hitB, { button: 0, clientX: 220, clientY: 80 });
@@ -767,15 +701,15 @@ describe("MermaidVisualEditor in Live Preview", () => {
       overlay.querySelector<SVGCircleElement>('[data-port-node="B"][data-port-side="s"]')!,
     );
     fireEvent.pointerDown(portBS, { button: 0, ...toClient(220, 100) });
-    fireEvent.pointerMove(overlay, toClient(360, 140));
-    fireEvent.pointerUp(overlay, toClient(360, 140));
+    fireEvent.pointerMove(overlay, toClient(360, 80));
+    fireEvent.pointerUp(overlay, toClient(360, 80));
     await waitFor(() => {
       const text = view.state.doc.toString();
       expect(text).toContain("B --> C");
-      expect(text).toContain('"route":"elbow"');
+      expect(text).not.toContain("openidea-layout");
     });
 
-    // 3. Copy/Paste (Cmd+C -> Cmd+V) of selected node B -> pastes clone D cleanly offset without moving A/B/C
+    // 3. Copy/Paste (Cmd+C -> Cmd+V) of selected node B -> pastes clone D
     fireEvent.pointerDown(overlay.querySelector<SVGRectElement>('[data-hit-node="B"]')!, {
       button: 0,
       ...toClient(220, 80),
@@ -783,30 +717,22 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.pointerUp(overlay, toClient(220, 80));
     fireEvent.keyDown(rootEl, { key: "c", metaKey: true });
     fireEvent.keyDown(rootEl, { key: "v", metaKey: true });
-    await waitFor(() => {
-      const text = view.state.doc.toString();
-      expect(text).toContain("D[Service]");
-      expect(text).toContain('"D":[248,108]');
-      expect(text).toContain('"A":[80,80]');
-    });
+    await waitFor(() => expect(view.state.doc.toString()).toContain("D[Service]"));
 
-    // 4. Right-click empty canvas -> opens canvas context menu with Add node, Paste, Select all, Reset to Auto
+    // 4. Right-click empty canvas -> opens canvas context menu with Add node, Add group, Paste, Select all (no Reset to Auto)
     fireEvent.contextMenu(overlay, { clientX: 440, clientY: 30 });
     const canvasMenu = await waitFor(() => screen.getByRole("menu"));
     expect(within(canvasMenu).getByRole("menuitem", { name: "Add node" })).toBeInTheDocument();
+    expect(within(canvasMenu).getByRole("menuitem", { name: "Add group" })).toBeInTheDocument();
     expect(within(canvasMenu).getByRole("menuitem", { name: "Paste" })).toBeInTheDocument();
     expect(within(canvasMenu).getByRole("menuitem", { name: "Select all" })).toBeInTheDocument();
-    expect(within(canvasMenu).getByRole("menuitem", { name: "Reset to Auto" })).toBeInTheDocument();
+    expect(within(canvasMenu).queryByRole("menuitem", { name: "Reset to Auto" })).toBeNull();
     fireEvent.click(within(canvasMenu).getByRole("menuitem", { name: "Paste" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("E[Service]"));
 
-    // 5. Delete selected node E -> removes E while keeping surviving nodes pinned
+    // 5. Delete selected node E
     fireEvent.keyDown(rootEl, { key: "Backspace" });
-    await waitFor(() => {
-      const text = view.state.doc.toString();
-      expect(text).not.toContain("E[Service]");
-      expect(text).toContain('"A":[80,80]');
-    });
+    await waitFor(() => expect(view.state.doc.toString()).not.toContain("E[Service]"));
 
     // 6. Expanded viewport HUD includes Zoom to fit button, while inline mode has no Done button and exits cleanly on outside Markdown click
     expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
@@ -835,7 +761,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     });
   });
 
-  it("supports floating Text toolbar (font, size, bold/italic/underline, alignment, substring tags), Text Box (T), Left Rail Line flyout, and Mermaid v12 extended shapes", async () => {
+  it("supports floating Text toolbar (font, size, bold/italic/underline, alignment, substring tags), Text Box (T), and Mermaid 12.4.1 extended shapes", async () => {
     const doc = ["```mermaid", "flowchart LR", "  A[Hello World] --> B[Service]", "```", ""].join("\n");
     const { view, rendered } = mountDoc(doc);
 
@@ -895,7 +821,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     expect(reopenedRich.querySelector("b")?.textContent).toBe("World");
     fireEvent.keyDown(reopenedRich, { key: "Escape" });
 
-    // 3. Open Expanded Focus Canvas -> Left Rail Shapes flyout has Standard / Flowchart / System sections -> insert Cloud (`@{ shape: cloud }`)
+    // 3. Open Expanded Focus Canvas -> Left Rail Shapes flyout -> insert Cloud (`@{ shape: cloud }`) and convert to Document
     fireEvent.click(screen.getByRole("button", { name: "Expand diagram" }));
     const dialog = await waitFor(() => screen.getByRole("dialog", { name: "Mermaid visual editor" }));
     const leftRail = within(dialog).getByRole("region", { name: "Shapes" });
@@ -903,9 +829,6 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.click(within(leftRail).getByRole("button", { name: "Cloud" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain('D@{ shape: cloud, label: "New node" }'));
 
-    // 4. Switch Default line route in Left Rail Line flyout to Curved, then convert selected node D to Document via Change shape
-    fireEvent.click(within(leftRail).getByRole("button", { name: "Default line route" }));
-    fireEvent.click(within(leftRail).getByRole("menuitemradio", { name: "Curved" }));
     const nodeInspector = within(dialog).getByRole("region", { name: "Node properties" });
     fireEvent.click(within(nodeInspector).getByRole("button", { name: "Change shape" }));
     fireEvent.click(within(nodeInspector).getByRole("menuitemradio", { name: "Document" }));
@@ -974,133 +897,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
     expect(rendered.container.querySelector("[data-mermaid-starter-bar]")).toBeNull();
   });
 
-  it("supports Lucidchart 8-handle node resizing, live W × H preview, double-click handle reset, and Reset size menu", async () => {
-    const doc = ["```mermaid", "flowchart LR", "  A[API] --> B[Service]", "```", ""].join("\n");
-    const { view, rendered } = mountDoc(doc);
-
-    await waitFor(() => expect(rendered.container.querySelector("[data-md-mermaid-preview] svg")).not.toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-
-    const overlay = await waitFor(() => {
-      const el = rendered.container.querySelector<SVGSVGElement>("[data-mermaid-overlay]");
-      expect(el).not.toBeNull();
-      return el!;
-    });
-    mockSvgBounds(overlay);
-
-    // Select node A -> shows all 8 Lucidchart resize handles on border and outward connector dots
-    const hitA = overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!;
-    fireEvent.pointerDown(hitA, { button: 0, clientX: 80, clientY: 80 });
-    fireEvent.pointerUp(hitA, { button: 0, clientX: 80, clientY: 80 });
-
-    const handles = await waitFor(() => {
-      const list = overlay.querySelectorAll<SVGRectElement>('[data-resize-node="A"]');
-      expect(list.length).toBe(8);
-      return list;
-    });
-    expect(handles.length).toBe(8);
-
-    // Drag SE corner handle (+60, +30) -> shows live W × H pill and persists size in openidea-layout
-    const se = overlay.querySelector<SVGRectElement>('[data-resize-node="A"][data-resize-handle="se"]')!;
-    fireEvent.pointerDown(se, { button: 0, clientX: 120, clientY: 100 });
-    fireEvent.pointerMove(overlay, { clientX: 180, clientY: 130 });
-    expect(overlay.querySelector("[data-mermaid-resize-preview]")).toHaveTextContent("140 × 70");
-    fireEvent.pointerUp(overlay, { clientX: 180, clientY: 130 });
-
-    await waitFor(() => {
-      const text = view.state.doc.toString();
-      expect(text).toContain('"size":{"A":[140,70]}');
-    });
-
-    // Right-click resized node A -> context menu offers Reset size
-    const resizedHitA = overlay.querySelector<SVGRectElement>('[data-hit-node="A"]')!;
-    fireEvent.contextMenu(resizedHitA, { clientX: 110, clientY: 95 });
-    const menu = await waitFor(() => screen.getByRole("menu"));
-    expect(within(menu).getByRole("menuitem", { name: "Reset size" })).toBeInTheDocument();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Reset size" }));
-
-    await waitFor(() => expect(view.state.doc.toString()).not.toContain('"size"'));
-
-    // Resize again, then double-click a corner handle -> resets size back to natural auto-fit
-    const se2 = await waitFor(() =>
-      overlay.querySelector<SVGRectElement>('[data-resize-node="A"][data-resize-handle="se"]')!,
-    );
-    fireEvent.pointerDown(se2, { button: 0, clientX: 120, clientY: 100 });
-    fireEvent.pointerMove(overlay, { clientX: 170, clientY: 120 });
-    fireEvent.pointerUp(overlay, { clientX: 170, clientY: 120 });
-    await waitFor(() => expect(view.state.doc.toString()).toContain('"size":{"A":[130,60]}'));
-
-    const seAfter = overlay.querySelector<SVGRectElement>('[data-resize-node="A"][data-resize-handle="se"]')!;
-    fireEvent.doubleClick(seAfter);
-    await waitFor(() => expect(view.state.doc.toString()).not.toContain('"size"'));
-  });
-
-  it("supports selecting and resizing subgraph outer boxes with 8 Lucidchart handles, context menu Reset size, and handle double-click reset", async () => {
-    const doc = [
-      "```mermaid",
-      "flowchart LR",
-      '  subgraph SG1["Outer Group"]',
-      "    A[API] --> B[Service]",
-      "  end",
-      "```",
-      "",
-    ].join("\n");
-    const { view, rendered } = mountDoc(doc);
-
-    await waitFor(() => expect(rendered.container.querySelector("[data-md-mermaid-preview] svg")).not.toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-
-    const overlay = await waitFor(() => {
-      const el = rendered.container.querySelector<SVGSVGElement>("[data-mermaid-overlay]");
-      expect(el).not.toBeNull();
-      return el!;
-    });
-    mockSvgBounds(overlay);
-
-    // Click subgraph border/header -> shows 8 Lucidchart resize handles for SG1
-    const sgHit = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="SG1"]')!;
-    fireEvent.pointerDown(sgHit, { button: 0, clientX: 60, clientY: 25 });
-    fireEvent.pointerUp(sgHit, { button: 0, clientX: 60, clientY: 25 });
-
-    await waitFor(() => {
-      expect(overlay.querySelectorAll('[data-resize-subgraph="SG1"]').length).toBe(8);
-    });
-
-    // Drag SE handle (+60, +40) -> shows W × H preview and writes clusters.SG1 in openidea-layout
-    const se = overlay.querySelector<SVGRectElement>('[data-resize-subgraph="SG1"][data-resize-handle="se"]')!;
-    fireEvent.pointerDown(se, { button: 0, clientX: 180, clientY: 140 });
-    fireEvent.pointerMove(overlay, { clientX: 240, clientY: 180 });
-    expect(overlay.querySelector("[data-mermaid-resize-preview]")).toHaveTextContent("220 × 160");
-    fireEvent.pointerUp(overlay, { clientX: 240, clientY: 180 });
-
-    await waitFor(() => {
-      expect(view.state.doc.toString()).toContain('"clusters":{"SG1":[20,20,220,160]}');
-    });
-
-    // Right-click resized subgraph -> context menu shows Edit label and Reset size
-    const resizedSgHit = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="SG1"]')!;
-    fireEvent.contextMenu(resizedSgHit, { clientX: 60, clientY: 25 });
-    const menu = await waitFor(() => screen.getByRole("menu"));
-    expect(within(menu).getByRole("menuitem", { name: "Edit label" })).toBeInTheDocument();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Reset size" }));
-
-    await waitFor(() => expect(view.state.doc.toString()).not.toContain('"clusters"'));
-
-    // Resize again, then double-click handle -> resets back to auto-fit size
-    const se2 = await waitFor(() =>
-      overlay.querySelector<SVGRectElement>('[data-resize-subgraph="SG1"][data-resize-handle="se"]')!,
-    );
-    fireEvent.pointerDown(se2, { button: 0, clientX: 180, clientY: 140 });
-    fireEvent.pointerMove(overlay, { clientX: 230, clientY: 170 });
-    fireEvent.pointerUp(overlay, { clientX: 230, clientY: 170 });
-    await waitFor(() => expect(view.state.doc.toString()).toContain('"clusters":{"SG1":[20,20,210,150]}'));
-
-    const seAfter = overlay.querySelector<SVGRectElement>('[data-resize-subgraph="SG1"][data-resize-handle="se"]')!;
-    fireEvent.doubleClick(seAfter);
-    await waitFor(() => expect(view.state.doc.toString()).not.toContain('"clusters"'));
-  });
-
-  it("supports intuitive Group UX: Cmd+G grouping with auto-rename, Group properties inspector (fill/border/ungroup/delete), Cmd+Shift+G ungroup, header drag to move group, and canvas Add group", async () => {
+  it("supports intuitive Group UX: Cmd+G grouping with auto-rename, Group properties inspector (fill/border/ungroup/delete), drag node into/out of Group, Cmd+Shift+G ungroup, and canvas Add group", async () => {
     const doc = ["```mermaid", "flowchart LR", "  A[API] --> B[Service]", "  B --> C[Database]", "```", ""].join("\n");
     const { view, rendered } = mountDoc(doc);
 
@@ -1146,18 +943,23 @@ describe("MermaidVisualEditor in Live Preview", () => {
     fireEvent.click(within(groupInspector).getByRole("button", { name: "Dashed" }));
     await waitFor(() => expect(view.state.doc.toString()).toContain("stroke-dasharray:5 5"));
 
-    // 3. Drag the group's header bar (+40, +30) -> moves the group and its member nodes together
-    const sgHeader = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="sg1"]')!;
-    fireEvent.pointerDown(sgHeader, { button: 0, clientX: 60, clientY: 25 });
-    fireEvent.pointerMove(overlay, { clientX: 100, clientY: 55 });
-    fireEvent.pointerUp(overlay, { clientX: 100, clientY: 55 });
+    // 3. Drag node C into sg1's bounding box (20..180, 20..140) -> pure Mermaid moveNodeToSubgraph with zero custom layout comments
+    const hitC = overlay.querySelector<SVGRectElement>('[data-hit-node="C"]')!;
+    fireEvent.pointerDown(hitC, { button: 0, clientX: 360, clientY: 80 });
+    fireEvent.pointerMove(overlay, { clientX: 100, clientY: 80 });
+    fireEvent.pointerUp(overlay, { clientX: 100, clientY: 80 });
     await waitFor(() => {
-      const text = view.state.doc.toString();
-      expect(text).toContain('"clusters":{"sg1":[60,50,160,120]}');
-      expect(text).toContain('"A":[40,30]');
+      const md = view.state.doc.toString();
+      const body = md.match(/```mermaid\n([\s\S]*?)```/)?.[1] ?? "";
+      const parsed = parseFlowchart(body)!;
+      expect(parsed.nodes.find((n) => n.id === "C")?.subgraphId).toBe("sg1");
+      expect(md).not.toContain("openidea-layout");
     });
 
-    // 4. Press Cmd+Shift+G -> Ungroups cleanly, preserving A, B, C while removing subgraph sg1 and style sg1
+    // 4. Select sg1 and press Cmd+Shift+G -> Ungroups cleanly, preserving A, B, C while removing subgraph sg1 and style sg1
+    const sgHeader = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="sg1"]')!;
+    fireEvent.pointerDown(sgHeader, { button: 0, clientX: 60, clientY: 25 });
+    fireEvent.pointerUp(sgHeader, { button: 0, clientX: 60, clientY: 25 });
     fireEvent.keyDown(rootEl, { key: "g", metaKey: true, shiftKey: true });
     await waitFor(() => {
       const text = view.state.doc.toString();
@@ -1165,6 +967,7 @@ describe("MermaidVisualEditor in Live Preview", () => {
       expect(text).not.toContain("style sg1");
       expect(text).toContain("A[API]");
       expect(text).toContain("B[Service]");
+      expect(text).toContain("C[Database]");
     });
 
     // 5. Right-click empty canvas -> Add group creates a container group with a starter node inside
@@ -1187,62 +990,6 @@ describe("MermaidVisualEditor in Live Preview", () => {
       expect(text).not.toContain("subgraph sg1");
       expect(text).not.toContain("D[New node]");
       expect(text).toContain("A[API]");
-    });
-  });
-
-  it("self-heals duplicate %% openidea-layout: lines on group resize and drag so changes never snap back on release", async () => {
-    const doc = [
-      "```mermaid",
-      "flowchart LR",
-      '  subgraph SG1["Outer Group"]',
-      "    A[API] --> B[Service]",
-      "  end",
-      '%% openidea-layout: {"nodes":{"A":[-10,0]},"clusters":{"SG1":[20,20,180,120]}}',
-      "  style A font-size:18px",
-      '%% openidea-layout: {"nodes":{}}',
-      "```",
-      "",
-    ].join("\n");
-    const { view, rendered } = mountDoc(doc);
-
-    await waitFor(() => expect(rendered.container.querySelector("[data-md-mermaid-preview] svg")).not.toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-
-    const overlay = await waitFor(() => {
-      const el = rendered.container.querySelector<SVGSVGElement>("[data-mermaid-overlay]");
-      expect(el).not.toBeNull();
-      return el!;
-    });
-    mockSvgBounds(overlay);
-
-    // Select SG1 and drag its SE handle (+60, +40) -> deduplicates layout comments and keeps the resized cluster rect
-    const sgHit = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="SG1"]')!;
-    fireEvent.pointerDown(sgHit, { button: 0, clientX: 60, clientY: 25 });
-    fireEvent.pointerUp(sgHit, { button: 0, clientX: 60, clientY: 25 });
-    const se = await waitFor(() =>
-      overlay.querySelector<SVGRectElement>('[data-resize-subgraph="SG1"][data-resize-handle="se"]')!,
-    );
-    fireEvent.pointerDown(se, { button: 0, clientX: 180, clientY: 140 });
-    fireEvent.pointerMove(overlay, { clientX: 240, clientY: 180 });
-    fireEvent.pointerUp(overlay, { clientX: 240, clientY: 180 });
-
-    await waitFor(() => {
-      const text = view.state.doc.toString();
-      expect(text.match(/%% openidea-layout:/g)).toHaveLength(1);
-      expect(text).toContain('"clusters":{"SG1":[20,20,220,160]}');
-    });
-
-    // Drag SG1 header (+30, +25) -> moves the resized group and persists new position without reverting
-    const movedSgHit = overlay.querySelector<SVGRectElement>('[data-hit-subgraph="SG1"]')!;
-    fireEvent.pointerDown(movedSgHit, { button: 0, clientX: 60, clientY: 25 });
-    fireEvent.pointerMove(overlay, { clientX: 90, clientY: 50 });
-    fireEvent.pointerUp(overlay, { clientX: 90, clientY: 50 });
-
-    await waitFor(() => {
-      const text = view.state.doc.toString();
-      expect(text.match(/%% openidea-layout:/g)).toHaveLength(1);
-      expect(text).toContain('"clusters":{"SG1":[50,47,220,160]}');
-      expect(text).toContain('"A":[30,27]');
     });
   });
 });

@@ -13,9 +13,7 @@ import { localSvg } from "./localSvg";
 import { reid } from "./svgIds";
 import { svgElementSize } from "@/ui/svgSize";
 import { hostDrawing, hostedSvg, INLINE_DRAWING_MAX_WIDTH } from "./diagramHost";
-import { applyMermaidLayoutToSvg, shouldApplyMermaidLayout, syncMermaidNodeTextAlignment } from "./mermaidLayout";
 import { calibrateFrame, loadMermaidRealm, type MermaidRealm } from "./mermaidRealm";
-import { clearMermaidLayout } from "./mermaidVisualModel";
 
 export const MERMAID_SELECTOR = "[data-mermaid]";
 const OUTPUT_CLASS = "mermaid-output";
@@ -245,13 +243,12 @@ async function renderOne(source: string, key: string, live: () => boolean): Prom
 
 /** Resolves `null` when the pass was superseded before its turn came. */
 function enqueue(source: string, key: string, live: () => boolean): Promise<Result | null> {
-  const baseSource = clearMermaidLayout(source);
-  const k = `${key}\n${baseSource}`;
+  const k = `${key}\n${source}`;
   const p = queue.then(async () => {
     if (!live()) return null;
     const cached = cache.get(k);
     if (cached) return cached;
-    const result = await renderOne(baseSource, key, live);
+    const result = await renderOne(source, key, live);
     if (result) remember(k, result);
     return result;
   });
@@ -264,7 +261,7 @@ function remember(k: string, r: Result) {
   cache.set(k, r);
 }
 
-function show(block: HTMLElement, result: Result | null, stale?: Node, source?: string) {
+function show(block: HTMLElement, result: Result | null, stale?: Node) {
   block.querySelector(`:scope > .${OUTPUT_CLASS}`)?.remove();
   block.querySelector(`:scope > [${TOOLS_ATTR}]`)?.remove();
   const out = document.createElement("div");
@@ -277,12 +274,6 @@ function show(block: HTMLElement, result: Result | null, stale?: Node, source?: 
       label.style.position = "static";
     }
     svg = drawing.querySelector("svg");
-    if (svg) {
-      syncMermaidNodeTextAlignment(svg);
-      if (source && shouldApplyMermaidLayout(source)) {
-        applyMermaidLayoutToSvg(svg, source);
-      }
-    }
     out.append(hostDrawing(drawing));
     block.setAttribute(RENDERED_ATTR, "ok");
   } else if (result) {
@@ -305,9 +296,6 @@ function show(block: HTMLElement, result: Result | null, stale?: Node, source?: 
   }
   block.append(out);
   if (block.getAttribute(RENDERED_ATTR) === "ok") {
-    if (svg && source && shouldApplyMermaidLayout(source)) {
-      applyMermaidLayoutToSvg(svg, source);
-    }
     attachPanZoom(out);
     if (svg) {
       const size = svgElementSize(svg);
@@ -344,12 +332,6 @@ export async function renderMermaidSvg(
     label.style.position = "static";
   }
   const svgEl = frag.querySelector("svg");
-  if (svgEl) {
-    syncMermaidNodeTextAlignment(svgEl);
-    if (shouldApplyMermaidLayout(trimmed)) {
-      applyMermaidLayoutToSvg(svgEl, trimmed);
-    }
-  }
   const size = svgEl ? svgElementSize(svgEl) : null;
   const box = document.createElement("div");
   box.append(frag);
@@ -385,21 +367,19 @@ export function renderMermaidIn(
   const rendering = new Map<string, Promise<Result | null>>();
   blocks.forEach((block, i) => {
     const source = (block.querySelector("code")?.textContent ?? "").replace(/\n+$/, "");
-    const baseSource = clearMermaidLayout(source);
-    const fullKey = `${key}\n${source}`;
-    const cacheKey = `${key}\n${baseSource}`;
+    const k = `${key}\n${source}`;
     const keep = () => {
       const out = block.querySelector(`:scope > .${OUTPUT_CLASS}`);
       if (out && block.getAttribute(RENDERED_ATTR) === "ok") previous[i] = hostedSvg(out) ?? out.firstChild ?? out;
     };
-    if (drawn.get(block) === fullKey && block.querySelector(`:scope > .${OUTPUT_CLASS}`)) {
+    if (drawn.get(block) === k && block.querySelector(`:scope > .${OUTPUT_CLASS}`)) {
       keep();
       return;
     }
-    const cached = cache.get(cacheKey);
+    const cached = cache.get(k);
     if (cached) {
-      show(block, cached, undefined, source);
-      drawn.set(block, fullKey);
+      show(block, cached);
+      drawn.set(block, k);
       keep();
       return;
     }
@@ -410,16 +390,16 @@ export function renderMermaidIn(
       return;
     }
     show(block, null, previous[i]);
-    let result = rendering.get(cacheKey);
+    let result = rendering.get(k);
     if (!result) {
       result = enqueue(source, key, () => live && !defer?.(hasPrevious));
-      rendering.set(cacheKey, result);
+      rendering.set(k, result);
     }
     pending.push(
       result.then((r) => {
         if (!live || !r) return;
-        show(block, r, undefined, source);
-        drawn.set(block, fullKey);
+        show(block, r);
+        drawn.set(block, k);
         keep();
       }),
     );
