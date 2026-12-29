@@ -268,7 +268,10 @@ export interface FallbackLabelItem {
 
 export const LAYOUT_COMMENT_PREFIX = "%% openidea-layout:";
 
-const SHAPE_DELIMITERS: Record<BasicFlowchartNodeShape, [string, string]> = {
+/** All 14 flowchart shapes that have classic pre-v11.3 Mermaid bracket delimiters. */
+type ClassicFlowchartNodeShape = BasicFlowchartNodeShape | "dbl-circ" | "lean-l" | "trap-b" | "trap-t" | "odd";
+
+const SHAPE_DELIMITERS: Record<ClassicFlowchartNodeShape, [string, string]> = {
   rect: ["[", "]"],
   rounded: ["(", ")"],
   stadium: ["([", "])"],
@@ -278,6 +281,11 @@ const SHAPE_DELIMITERS: Record<BasicFlowchartNodeShape, [string, string]> = {
   circle: ["((", "))"],
   subroutine: ["[[", "]]"],
   parallelogram: ["[/", "/]"],
+  "dbl-circ": ["(((", ")))"],
+  "lean-l": ["[\\", "\\]"],
+  "trap-b": ["[/", "\\]"],
+  "trap-t": ["[\\", "/]"],
+  odd: [">", "]"],
 };
 
 /** Ordered longest-first so three- and two-character delimiters match before single-character ones. */
@@ -729,7 +737,7 @@ const MERMAID_SHAPE_ALIASES: Record<string, FlowchartNodeShape> = {
   text: "text",
 };
 
-function isBasicShape(shape: FlowchartNodeShape): shape is BasicFlowchartNodeShape {
+function isClassicDelimiterShape(shape: FlowchartNodeShape): shape is ClassicFlowchartNodeShape {
   return Object.prototype.hasOwnProperty.call(SHAPE_DELIMITERS, shape);
 }
 
@@ -1091,16 +1099,39 @@ function isIdentChar(ch: string): boolean {
   return /[A-Za-z0-9_-]/.test(ch);
 }
 
+/** Escapes literal `#word;` / `#123;` sequences so Mermaid does not misinterpret them as entity codes. */
+function neutralizeMermaidEntities(text: string): string {
+  return text.replace(/#(?=[A-Za-z0-9]+;)/g, "#35;");
+}
+
+/** Escapes text for Mermaid double-quoted strings (`"..."`), using Mermaid's `#quot;` entity instead of invalid `\"`. */
+function escapeMermaidQuotedText(text: string): string {
+  return neutralizeMermaidEntities(text).replace(/"/g, "#quot;");
+}
+
+/** Decodes Mermaid's standard `#entity;` escapes back to plain characters for lossless round-trip editing. */
+function unescapeMermaidEntities(text: string): string {
+  return text
+    .replace(/#quot;/gi, '"')
+    .replace(/#124;/g, "|")
+    .replace(/#59;/g, ";")
+    .replace(/#58;/g, ":")
+    .replace(/#43;/g, "+")
+    .replace(/#45;/g, "-")
+    .replace(/#123;/g, "{")
+    .replace(/#35;/g, "#");
+}
+
 function stripOptionalQuotes(label: string): string {
   const t = label.trim();
   if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).replace(/\\"/g, '"');
+    return unescapeMermaidEntities(t.slice(1, -1).replace(/\\"/g, '"'));
   }
-  return t;
+  return unescapeMermaidEntities(t);
 }
 
 export function mermaidLabelToEditableText(label: string): string {
-  return label
+  return unescapeMermaidEntities(label)
     .replace(/\r\n?/g, "\n")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/\\n/g, "\n");
@@ -1117,22 +1148,26 @@ export function editableTextToMermaidLabel(text: string): string {
 
 export function formatFlowchartLabel(label: string, shape: FlowchartNodeShape, rawShape?: string): string {
   const trimmed = editableTextToMermaidLabel(label);
-  if (rawShape || !isBasicShape(shape)) {
+  if (rawShape || !isClassicDelimiterShape(shape)) {
     const shapeName = rawShape || shape;
-    const escaped = trimmed.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    return `@{ shape: ${shapeName}, label: "${escaped}" }`;
+    // Mermaid `@{ label: "..." }` rejects empty `""` in some versions; use a single space fallback.
+    const body = trimmed ? escapeMermaidQuotedText(trimmed).replace(/\\/g, "\\\\") : " ";
+    return `@{ shape: ${shapeName}, label: "${body}" }`;
   }
   const [open, close] = SHAPE_DELIMITERS[shape];
-  // Quote labels containing delimiters, arrows, pipes, or leading/trailing syntax chars.
+  if (trimmed === "") {
+    // Empty `A[""]` is a Mermaid parse error; `A[" "]` renders an empty node validly per spec.
+    return `${open}" "${close}`;
+  }
+  // Quote labels containing delimiters, arrows, pipes, quotes, entity-like `#`, or leading/trailing slashes/backslashes.
   const needsQuotes =
-    trimmed === "" ||
-    /[[\](){}|<>";#]/.test(trimmed) ||
+    /[[\](){}|<>";#:\\]/.test(trimmed) ||
     trimmed.includes("--") ||
     trimmed.includes("==") ||
     trimmed.includes("-.") ||
     trimmed.startsWith("/") ||
     trimmed.endsWith("/");
-  const safe = needsQuotes ? `"${trimmed.replace(/"/g, '\\"')}"` : trimmed;
+  const safe = needsQuotes ? `"${escapeMermaidQuotedText(trimmed)}"` : trimmed;
   return `${open}${safe}${close}`;
 }
 
@@ -1160,9 +1195,10 @@ function unquoteMetaValue(raw: string): string {
   if (t.length >= 2 && ((t[0] === '"' && t[t.length - 1] === '"') || (t[0] === "'" && t[t.length - 1] === "'"))) {
     const quote = t[0]!;
     const inner = t.slice(1, -1);
-    return quote === '"' ? inner.replace(/\\"/g, '"').replace(/\\\\/g, "\\") : inner.replace(/\\'/g, "'");
+    const unescaped = quote === '"' ? inner.replace(/\\"/g, '"').replace(/\\\\/g, "\\") : inner.replace(/\\'/g, "'");
+    return unescapeMermaidEntities(unescaped);
   }
-  return t;
+  return unescapeMermaidEntities(t);
 }
 
 function parseMermaidShapeMeta(body: string): { shapeName?: string; label?: string } {
@@ -1389,7 +1425,11 @@ export function formatFlowchartEdgeOperator(
   }
   const trimmed = editableTextToMermaidLabel(label);
   if (!trimmed || lineStyle === "invisible") return op;
-  const safe = trimmed.includes("|") ? `"${trimmed.replace(/"/g, '\\"')}"` : trimmed;
+  // Flowchart `|...|` labels fail to parse on unquoted brackets, parens, braces, quotes, pipes, or `#...;`.
+  const needsQuotes = /[[\](){}|";#:]/.test(trimmed);
+  const safe = needsQuotes
+    ? `"${escapeMermaidQuotedText(trimmed).replace(/\|/g, "#124;")}"`
+    : neutralizeMermaidEntities(trimmed);
   return `${op}|${safe}|`;
 }
 
@@ -1464,7 +1504,19 @@ function readEdgeOperatorAt(line: string, start: number): ParsedEdgeOperator | n
   let k = end;
   while (k < line.length && line[k] === " ") k++;
   if (line[k] === "|") {
-    const closePipe = line.indexOf("|", k + 1);
+    let closePipe = -1;
+    let inQuotes = false;
+    for (let j = k + 1; j < line.length; j++) {
+      const ch = line[j]!;
+      if (ch === '"' && line[j - 1] !== "\\") {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (!inQuotes && ch === "|") {
+        closePipe = j;
+        break;
+      }
+    }
     if (closePipe !== -1) {
       label = stripOptionalQuotes(line.slice(k + 1, closePipe));
       end = closePipe + 1;
@@ -1814,6 +1866,21 @@ export function setFlowchartDirection(source: string, direction: FlowchartDirect
   const line = lines[model.headerLineIndex]!;
   const replaced = line.replace(/^(\s*(?:flowchart|graph))(?:\s+(?:TD|TB|LR|RL|BT))?\b/i, `$1 ${direction}`);
   lines[model.headerLineIndex] = replaced;
+  // Keep subgraph `direction` lines that matched the previous root direction in sync so re-orienting stays consistent.
+  const normDir = (d: string) => {
+    const up = d.toUpperCase();
+    return up === "TD" ? "TB" : up;
+  };
+  const prevNorm = normDir(model.direction);
+  for (const sg of model.subgraphs) {
+    for (let i = sg.startLine + 1; i < sg.endLine; i++) {
+      const m = lines[i]!.match(/^(\s*direction\s+)(TD|TB|LR|RL|BT)\b/i);
+      if (m && normDir(m[2]!) === prevNorm) {
+        lines[i] = lines[i]!.replace(/^(\s*direction\s+)(TD|TB|LR|RL|BT)\b/i, `$1${direction}`);
+        break;
+      }
+    }
+  }
   const next = lines.join("\n");
   // Drop pinned absolute positions and cluster rects when changing diagram orientation so Dagre re-orients cleanly.
   const layout = parseMermaidLayout(next);
@@ -2364,7 +2431,12 @@ export function createFlowchartSubgraph(
     bodyLines = [`${indent}  ${formatFlowchartNodeToken(newNodeId, label, "rect")}`];
   }
 
-  const block = [`${indent}subgraph ${sgId} ["${safeTitle.replace(/"/g, '\\"')}"]`, ...bodyLines, `${indent}end`];
+  const block = [
+    `${indent}subgraph ${sgId} ["${escapeMermaidQuotedText(safeTitle)}"]`,
+    `${indent}  direction ${model.direction}`,
+    ...bodyLines,
+    `${indent}end`,
+  ];
   if (options?.style) {
     const serialized = serializeStyleProps(options.style);
     if (serialized) block.push(`${indent}style ${sgId} ${serialized}`);
@@ -2439,6 +2511,13 @@ export function ungroupFlowchartSubgraph(source: string, subgraphId: string): st
   }
 
   const removeLines = new Set<number>([sg.startLine, sg.endLine]);
+  // Also drop a direct `direction <dir>` line inside this subgraph so ungrouping doesn't leak it to root.
+  for (let i = sg.startLine + 1; i < sg.endLine; i++) {
+    if (/^\s*direction\s+(?:TD|TB|LR|RL|BT)\s*$/i.test(lines[i]!)) {
+      const inChildSg = model.subgraphs.some((c) => c.id !== sg.id && i > c.startLine && i < c.endLine);
+      if (!inChildSg) removeLines.add(i);
+    }
+  }
   const sgStyleRe = new RegExp(`^\\s*style\\s+${subgraphId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+`);
   for (let i = 0; i < lines.length; i++) {
     if (sgStyleRe.test(lines[i]!)) removeLines.add(i);
@@ -2622,13 +2701,36 @@ export function renameFlowchartSubgraph(source: string, subgraphId: string, newT
   const lines = source.split("\n");
   const lead = lines[sg.startLine]!.match(/^(\s*)/)?.[1] ?? "  ";
   const safeTitle = editableTextToMermaidLabel(newTitle) || sg.id;
-  lines[sg.startLine] = `${lead}subgraph ${sg.id} ["${safeTitle.replace(/"/g, '\\"')}"]`;
+  lines[sg.startLine] = `${lead}subgraph ${sg.id} ["${escapeMermaidQuotedText(safeTitle)}"]`;
   return lines.join("\n");
 }
 
 // ---------------------------------------------------------------------------
 // Structured diagrams (sequence, state, class, ER)
 // ---------------------------------------------------------------------------
+
+function escapeSequenceAlias(text: string): string {
+  return neutralizeMermaidEntities(text)
+    .replace(/;/g, "#59;")
+    .replace(/(^|\s)\+(?=\s|$)/g, "$1#43;")
+    .replace(/(^|\s)-(?=\s|$)/g, "$1#45;");
+}
+
+function escapeSequenceMessage(text: string): string {
+  const escaped = neutralizeMermaidEntities(text).replace(/;/g, "#59;");
+  return escaped.startsWith("{") ? `#123;${escaped.slice(1)}` : escaped;
+}
+
+function escapeColonDelimitedText(text: string): string {
+  return neutralizeMermaidEntities(text).replace(/:/g, "#58;");
+}
+
+function formatErRelationLabel(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  if (/^[A-Za-z0-9_-]+$/.test(trimmed)) return trimmed;
+  return `"${escapeMermaidQuotedText(trimmed)}"`;
+}
 
 export function parseStructuredDiagram(source: string): StructuredItem[] {
   const kind = detectMermaidDiagramKind(source);
@@ -2647,7 +2749,7 @@ export function parseStructuredDiagram(source: string): StructuredItem[] {
         items.push({
           id: `participant:${partMatch[1]}`,
           kind: "participant",
-          label: (partMatch[2] ?? partMatch[1]!).trim(),
+          label: unescapeMermaidEntities((partMatch[2] ?? partMatch[1]!).trim()),
           lineIndex: i,
         });
         continue;
@@ -2659,7 +2761,7 @@ export function parseStructuredDiagram(source: string): StructuredItem[] {
           kind: "message",
           from: msgMatch[1]!.trim(),
           to: msgMatch[3]!.trim(),
-          label: msgMatch[4]!.trim(),
+          label: unescapeMermaidEntities(msgMatch[4]!.trim()),
           lineIndex: i,
           messageIndex: messageCount,
         });
@@ -2668,7 +2770,12 @@ export function parseStructuredDiagram(source: string): StructuredItem[] {
     } else if (kind.subtype === "state") {
       const stateAlias = trimmed.match(/^state\s+"([^"]+)"\s+as\s+([A-Za-z0-9_]+)$/);
       if (stateAlias) {
-        items.push({ id: `state:${stateAlias[2]}`, kind: "state", label: stateAlias[1]!, lineIndex: i });
+        items.push({
+          id: `state:${stateAlias[2]}`,
+          kind: "state",
+          label: unescapeMermaidEntities(stateAlias[1]!),
+          lineIndex: i,
+        });
         continue;
       }
       const transMatch = trimmed.match(/^(\[\*\]|[A-Za-z0-9_]+)\s*-->\s*(\[\*\]|[A-Za-z0-9_]+)(?:\s*:\s*(.*))?$/);
@@ -2678,7 +2785,7 @@ export function parseStructuredDiagram(source: string): StructuredItem[] {
           kind: "transition",
           from: transMatch[1]!,
           to: transMatch[2]!,
-          label: (transMatch[3] ?? "").trim(),
+          label: unescapeMermaidEntities((transMatch[3] ?? "").trim()),
           lineIndex: i,
         });
       }
@@ -2697,7 +2804,7 @@ export function parseStructuredDiagram(source: string): StructuredItem[] {
           kind: "relation",
           from: relMatch[1]!,
           to: relMatch[2]!,
-          label: (relMatch[3] ?? "").trim(),
+          label: unescapeMermaidEntities((relMatch[3] ?? "").trim()),
           lineIndex: i,
         });
       }
@@ -2721,6 +2828,7 @@ export function parseStructuredDiagram(source: string): StructuredItem[] {
 }
 
 export function renameStructuredItem(source: string, itemId: string, newLabel: string): string {
+  const kind = detectMermaidDiagramKind(source);
   const items = parseStructuredDiagram(source);
   const item = items.find((it) => it.id === itemId);
   if (!item) return source;
@@ -2730,18 +2838,20 @@ export function renameStructuredItem(source: string, itemId: string, newLabel: s
 
   if (item.kind === "participant") {
     const m = line.match(/^(\s*(?:participant|actor)\s+[^\s]+)(?:\s+as\s+.+)?$/);
-    if (m) lines[item.lineIndex] = safe ? `${m[1]} as ${safe}` : m[1]!;
+    if (m) lines[item.lineIndex] = safe ? `${m[1]} as ${escapeSequenceAlias(safe)}` : m[1]!;
   } else if (item.kind === "message") {
     const colon = line.indexOf(":");
-    if (colon !== -1) lines[item.lineIndex] = `${line.slice(0, colon + 1)} ${safe}`;
+    if (colon !== -1) lines[item.lineIndex] = `${line.slice(0, colon + 1)} ${escapeSequenceMessage(safe)}`;
   } else if (item.kind === "state") {
-    lines[item.lineIndex] = line.replace(/"[^"]+"/, `"${safe.replace(/"/g, '\\"')}"`);
+    const escaped = safe ? escapeMermaidQuotedText(safe) : " ";
+    lines[item.lineIndex] = line.replace(/"[^"]+"/, `"${escaped}"`);
   } else if (item.kind === "transition" || item.kind === "relation") {
     const colon = line.indexOf(":");
+    const formatted = kind.subtype === "er" ? formatErRelationLabel(safe) : safe ? escapeColonDelimitedText(safe) : "";
     if (colon !== -1) {
-      lines[item.lineIndex] = safe ? `${line.slice(0, colon + 1)} ${safe}` : line.slice(0, colon).trimEnd();
-    } else if (safe) {
-      lines[item.lineIndex] = `${line.trimEnd()} : ${safe}`;
+      lines[item.lineIndex] = formatted ? `${line.slice(0, colon + 1)} ${formatted}` : line.slice(0, colon).trimEnd();
+    } else if (formatted) {
+      lines[item.lineIndex] = `${line.trimEnd()} : ${formatted}`;
     }
   } else if (item.kind === "class") {
     if (safe && /^[A-Za-z0-9_]+$/.test(safe)) {
@@ -2785,18 +2895,22 @@ export function addStructuredItem(
     const messages = items.filter((it) => it.kind === "message");
     const from = participants[0] ?? messages[0]?.from ?? "Client";
     const to = participants[1] ?? messages[0]?.to ?? "Server";
-    line = `${indent}${from}->>${to}: ${safe}`;
+    line = `${indent}${from}->>${to}: ${escapeSequenceMessage(safe)}`;
   } else if (subtype === "state") {
     const id = `State${items.length + 1}`;
     const prev = items.find((it) => it.kind === "transition")?.to ?? "[*]";
-    line = `${indent}${prev === "[*]" ? "Idle" : prev} --> ${id} : ${safe}`;
+    line = `${indent}${prev === "[*]" ? "Idle" : prev} --> ${id} : ${escapeColonDelimitedText(safe)}`;
   } else if (subtype === "class") {
     const cleanName = safe.replace(/[^A-Za-z0-9_]/g, "") || `Class${items.length + 1}`;
     line = `${indent}class ${cleanName}`;
   } else {
     const firstRel = items.find((it) => it.kind === "relation");
     const from = firstRel?.from ?? "USER";
-    const to = safe.toUpperCase().replace(/[^A-Z0-9_]/g, "_") || `ENTITY_${items.length + 1}`;
+    const to =
+      safe
+        .toUpperCase()
+        .replace(/[^A-Z0-9_]+/g, "_")
+        .replace(/^_+|_+$/g, "") || `ENTITY_${items.length + 1}`;
     line = `${indent}${from} ||--o{ ${to} : relates`;
   }
   return insertBeforeFooter(lines, [line]).join("\n");
@@ -2840,25 +2954,40 @@ export function parseFallbackItems(source: string): FallbackLabelItem[] {
       }
       const slice = trimmed.match(/^"([^"]+)"\s*:\s*[\d.]+$/);
       if (slice) {
-        items.push({ id: `item:${i}`, kind: "item", label: slice[1]!, lineIndex: i });
+        items.push({ id: `item:${i}`, kind: "item", label: unescapeMermaidEntities(slice[1]!), lineIndex: i });
       }
     } else if (kind.subtype === "gantt") {
       if (/^(?:gantt|dateFormat|axisFormat|excludes|section|todayMarker)\b/i.test(trimmed)) continue;
       const colon = trimmed.indexOf(":");
       if (colon > 0) {
-        items.push({ id: `item:${i}`, kind: "item", label: trimmed.slice(0, colon).trim(), lineIndex: i });
+        items.push({
+          id: `item:${i}`,
+          kind: "item",
+          label: unescapeMermaidEntities(trimmed.slice(0, colon).trim()),
+          lineIndex: i,
+        });
       }
     } else if (kind.subtype === "journey") {
       if (/^(?:journey|section)\b/i.test(trimmed)) continue;
       const colon = trimmed.indexOf(":");
       if (colon > 0) {
-        items.push({ id: `item:${i}`, kind: "item", label: trimmed.slice(0, colon).trim(), lineIndex: i });
+        items.push({
+          id: `item:${i}`,
+          kind: "item",
+          label: unescapeMermaidEntities(trimmed.slice(0, colon).trim()),
+          lineIndex: i,
+        });
       }
     } else if (kind.subtype === "timeline") {
       if (/^(?:timeline|section)\b/i.test(trimmed)) continue;
       const colon = trimmed.indexOf(":");
       if (colon > 0) {
-        items.push({ id: `item:${i}`, kind: "item", label: trimmed.slice(colon + 1).trim(), lineIndex: i });
+        items.push({
+          id: `item:${i}`,
+          kind: "item",
+          label: unescapeMermaidEntities(trimmed.slice(colon + 1).trim()),
+          lineIndex: i,
+        });
       }
     }
   }
@@ -2881,7 +3010,7 @@ export function renameFallbackItem(source: string, lineIndex: number, newLabel: 
   }
 
   if (kind.subtype === "pie") {
-    lines[lineIndex] = line.replace(/"[^"]+"/, `"${safe.replace(/"/g, '\\"')}"`);
+    lines[lineIndex] = line.replace(/"[^"]+"/, `"${escapeMermaidQuotedText(safe)}"`);
     return lines.join("\n");
   }
 
@@ -2889,7 +3018,7 @@ export function renameFallbackItem(source: string, lineIndex: number, newLabel: 
     const colon = line.indexOf(":");
     if (colon > 0) {
       const lead = line.match(/^(\s*)/)?.[1] ?? "";
-      lines[lineIndex] = `${lead}${safe} ${line.slice(colon)}`;
+      lines[lineIndex] = `${lead}${escapeColonDelimitedText(safe)} ${line.slice(colon)}`;
     }
     return lines.join("\n");
   }
@@ -2897,7 +3026,7 @@ export function renameFallbackItem(source: string, lineIndex: number, newLabel: 
   if (kind.subtype === "timeline") {
     const colon = line.indexOf(":");
     if (colon > 0) {
-      lines[lineIndex] = `${line.slice(0, colon + 1)} ${safe}`;
+      lines[lineIndex] = `${line.slice(0, colon + 1)} ${escapeColonDelimitedText(safe)}`;
     }
     return lines.join("\n");
   }

@@ -756,4 +756,64 @@ describe("connector rewiring, reversing, and rich edge layout metadata", () => {
     const withStyle = setFlowchartNodeStyle(duplicated, "P0", { fontSize: "16px" });
     expect(withStyle.indexOf("style P0 font-size:16px")).toBeLessThan(withStyle.indexOf("%% openidea-layout:"));
   });
+
+  it("emits strictly spec-compliant Mermaid escaping, classic delimiters for all 14 classic shapes, and subgraph direction", () => {
+    // 1. Quotes & entity-like `#1;` use Mermaid `#quot;` / `#35;` (never invalid `\"`) and round-trip losslessly
+    const quotedNode = renameFlowchartNode("flowchart LR\n  A[Start] --> B[End]", "A", 'API "v2" #1; (ok)');
+    expect(quotedNode).toContain('A["API #quot;v2#quot; #35;1; (ok)"]');
+    expect(mermaidLabelToEditableText(parseFlowchart(quotedNode)!.nodes[0]!.label)).toBe('API "v2" #1; (ok)');
+
+    // Empty labels emit `" "` instead of invalid `A[""]`
+    expect(renameFlowchartNode("flowchart LR\n  A[Start] --> B[End]", "A", "   ")).toContain('A[" "]');
+
+    // 2. All 14 classic shapes emit classic Mermaid bracket syntax instead of v11.3+ `@{ shape: ... }`
+    expect(setFlowchartNodeShape("flowchart LR\n  A[Stop]", "A", "dbl-circ")).toContain("A(((Stop)))");
+    expect(setFlowchartNodeShape("flowchart LR\n  A[Out]", "A", "lean-l")).toContain("A[\\Out\\]");
+    expect(setFlowchartNodeShape("flowchart LR\n  A[Pri]", "A", "trap-b")).toContain("A[/Pri\\]");
+    expect(setFlowchartNodeShape("flowchart LR\n  A[Man]", "A", "trap-t")).toContain("A[\\Man/]");
+    expect(setFlowchartNodeShape("flowchart LR\n  A[Flag]", "A", "odd")).toContain("A>Flag]");
+
+    // 3. Edge labels with brackets, parens, braces, pipes, or quotes are properly quoted and entity-escaped
+    const edgeLabeled = renameFlowchartEdge("flowchart LR\n  A[Start] --> B[End]", 0, 'arr[0] | "ok" (v2)');
+    expect(edgeLabeled).toContain('-->|"arr[0] #124; #quot;ok#quot; (v2)"|');
+    expect(parseFlowchart(edgeLabeled)!.edges[0]!.label).toBe('arr[0] | "ok" (v2)');
+
+    // 4. Created subgraphs include explicit `direction`, stay synced on direction change, and clean up on ungroup
+    const createdSg = createFlowchartSubgraph("flowchart LR\n  A[API] --> B[DB]", {
+      nodeIds: ["A", "B"],
+      title: 'Tier "1"',
+    }).source;
+    expect(createdSg).toContain('subgraph sg1 ["Tier #quot;1#quot;"]');
+    expect(createdSg).toContain("direction LR");
+    const flippedSg = setFlowchartDirection(createdSg, "TD");
+    expect(flippedSg).toContain("flowchart TD");
+    expect(flippedSg).toContain("direction TD");
+    const ungroupedSg = ungroupFlowchartSubgraph(createdSg, "sg1");
+    expect(ungroupedSg).not.toContain("direction LR");
+
+    // 5. Structured & fallback diagram edits escape Mermaid delimiters cleanly
+    expect(
+      renameStructuredItem(
+        "sequenceDiagram\n  participant A as Client\n  A->>B: Hi",
+        "participant:A",
+        "API + Auth; v2",
+      ),
+    ).toContain("participant A as API #43; Auth#59; v2");
+    expect(renameStructuredItem("sequenceDiagram\n  A->>B: Hi", "message:0", "{a: 1}; ok")).toContain(
+      "A->>B: #123;a: 1}#59; ok",
+    );
+    expect(renameStructuredItem('stateDiagram-v2\n  state "Idle" as S1', "state:S1", 'Wait "30s"')).toContain(
+      'state "Wait #quot;30s#quot;" as S1',
+    );
+    expect(renameStructuredItem("classDiagram\n  A --> B : uses", "relation:0", "calls: async")).toContain(
+      "A --> B : calls#58; async",
+    );
+    expect(renameStructuredItem("erDiagram\n  USER ||--o{ ORDER : places", "relation:0", "has many")).toContain(
+      'USER ||--o{ ORDER : "has many"',
+    );
+    expect(renameFallbackItem('pie title T\n  "A" : 50', 1, 'Part "A"')).toContain('"Part #quot;A#quot;" : 50');
+    expect(renameFallbackItem("gantt\n  title S\n  Task :a1, 2026-01-01, 5d", 2, "Step 1: Build")).toContain(
+      "Step 1#58; Build :a1, 2026-01-01, 5d",
+    );
+  });
 });
