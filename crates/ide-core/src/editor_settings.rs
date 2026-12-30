@@ -82,6 +82,72 @@ pub struct EditorAppearanceSettings {
     pub smooth_caret_movement: bool,
     /// Smooth caret movement curve: `snappy` | `gliding`.
     pub caret_movement_style: String,
+    /// Winc-style caret animation effect stack (trail, glow, afterimage, etc.).
+    pub smooth_caret_effects: bool,
+    /// Caret movement duration in ms.
+    pub smooth_caret_duration: u32,
+    /// Draw a motion trail behind a moving caret.
+    pub smooth_caret_trail: bool,
+    /// Trail length multiplier (0–3).
+    pub smooth_caret_trail_size: f32,
+    /// Number of afterimage copies left behind the caret (0–12).
+    pub smooth_caret_afterimage: u32,
+    /// Colour the trail with a gradient.
+    pub smooth_caret_trail_gradient: bool,
+    /// Gradient colour: `accent` or a `#RRGGBB` value.
+    pub smooth_caret_trail_gradient_color: String,
+    /// Glow strength around the caret (0–2).
+    pub smooth_caret_glow: f32,
+    /// Glow colour (`#RRGGBB`), empty for the caret colour.
+    pub smooth_caret_glow_color: String,
+    /// Spring curve: `critical` | `bouncy`.
+    pub smooth_caret_spring: String,
+    /// Spring damping (0 = auto, else 0.05–5).
+    pub smooth_caret_spring_damping: f32,
+    /// Momentum carried between movements (0–2).
+    pub smooth_caret_momentum: f32,
+    /// Taper the trail towards its tail (0–1).
+    pub smooth_caret_trail_taper: f32,
+    /// Highlight the caret while moving (0–1).
+    pub smooth_caret_highlight: f32,
+    /// Soft blink amount (0–1).
+    pub smooth_caret_soft_blink: f32,
+    /// Afterglow intensity when the caret lands (0–2).
+    pub smooth_caret_afterglow: f32,
+    /// Rounded caret caps amount (0–1).
+    pub smooth_caret_round_caps: f32,
+    /// Adaptive glow amount (0–1).
+    pub smooth_caret_adaptive_glow: f32,
+    /// Adapt the cursor colour to the background contrast (0–1).
+    pub cursor_auto_contrast: f32,
+    /// Trail left by scrolling (0–1).
+    pub smooth_caret_scroll_trail: f32,
+    /// Anchor trails at selection edges (0–1).
+    pub smooth_caret_selection_anchors: f32,
+    /// Number of chained trail ghosts (0–4).
+    pub smooth_caret_trail_chain: u32,
+    /// Velocity-based caret stretch (0–1).
+    pub smooth_caret_stretch: f32,
+    /// Bright core in the trail (0–1).
+    pub smooth_caret_trail_core: f32,
+    /// Click ripple strength (0–2).
+    pub smooth_caret_click_ripple: f32,
+    /// Idle breathing amount (0–1).
+    pub smooth_caret_idle_breath: f32,
+    /// Colour trail by movement speed (0–1).
+    pub smooth_caret_speed_tint: f32,
+    /// Fade selection while the caret moves (0–1).
+    pub smooth_caret_selection_fade: f32,
+    /// Caret colour override (`#RRGGBB`), empty for the theme colour.
+    pub cursor_color: String,
+    /// Caret colour override in dark themes.
+    pub cursor_color_dark: String,
+    /// Caret colour override in light themes.
+    pub cursor_color_light: String,
+    /// Reduced-motion handling: `off` | `auto` | `on`.
+    pub smooth_caret_reduced_motion: String,
+    /// Lower effect quality automatically when frames are slow.
+    pub smooth_caret_adaptive_quality: bool,
     pub line_numbers: bool,
     /// Gutter numbering: `absolute` | `relative` | `hybrid` (absolute on the caret line, distances elsewhere).
     pub line_number_mode: String,
@@ -119,6 +185,39 @@ impl Default for EditorAppearanceSettings {
             block_caret: false,
             smooth_caret_movement: false,
             caret_movement_style: "snappy".into(),
+            smooth_caret_effects: false,
+            smooth_caret_duration: 120,
+            smooth_caret_trail: true,
+            smooth_caret_trail_size: 1.0,
+            smooth_caret_afterimage: 0,
+            smooth_caret_trail_gradient: false,
+            smooth_caret_trail_gradient_color: "accent".into(),
+            smooth_caret_glow: 0.0,
+            smooth_caret_glow_color: String::new(),
+            smooth_caret_spring: "critical".into(),
+            smooth_caret_spring_damping: 0.0,
+            smooth_caret_momentum: 0.0,
+            smooth_caret_trail_taper: 0.0,
+            smooth_caret_highlight: 0.0,
+            smooth_caret_soft_blink: 0.0,
+            smooth_caret_afterglow: 0.0,
+            smooth_caret_round_caps: 0.0,
+            smooth_caret_adaptive_glow: 0.0,
+            cursor_auto_contrast: 0.0,
+            smooth_caret_scroll_trail: 0.0,
+            smooth_caret_selection_anchors: 0.0,
+            smooth_caret_trail_chain: 0,
+            smooth_caret_stretch: 0.0,
+            smooth_caret_trail_core: 0.0,
+            smooth_caret_click_ripple: 0.0,
+            smooth_caret_idle_breath: 0.0,
+            smooth_caret_speed_tint: 0.0,
+            smooth_caret_selection_fade: 0.0,
+            cursor_color: String::new(),
+            cursor_color_dark: String::new(),
+            cursor_color_light: String::new(),
+            smooth_caret_reduced_motion: "off".into(),
+            smooth_caret_adaptive_quality: false,
             line_numbers: true,
             line_number_mode: "absolute".into(),
             method_separators: false,

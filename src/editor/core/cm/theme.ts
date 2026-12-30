@@ -113,6 +113,9 @@ export const caretStyles = {
   },
   // No blink while the editor scrolls (cm/prefs.ts `caretBlinkPause`); the caret shows solid then.
   "&.cm-openidea-scrolling > .cm-scroller > .cm-cursorLayer": { animation: "none !important" },
+  // Winc-style caret effects (cm/caretFx/plugin.ts): the canvas owns the caret while focused.
+  "&.cm-openidea-caretFx > .cm-scroller > .cm-cursorLayer": { opacity: "0 !important" },
+  ".cm-openidea-caretFxCanvas": { pointerEvents: "none" },
 };
 
 export const EDITOR_BRACE = "var(--bg-matched-brace, color-mix(in srgb, var(--accent) 22%, transparent))";

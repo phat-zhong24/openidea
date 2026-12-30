@@ -6,6 +6,7 @@
  */
 import { BUNDLED_MONO_FAMILY, monoFontFamily } from "./fonts";
 import { useProject } from "./project";
+import { CARET_FX_DEFAULTS, CARET_FX_RANGES, type CaretFxSettingKey } from "@/editor/core/cm/caretFx/defaults";
 
 export interface TextAttributesOverride {
   foreground?: string;
@@ -157,6 +158,15 @@ export const MAX_VERTICAL_SCROLL_OFFSET = 100;
 const WORD_MOVE_STOPS = ["current", "neighbor", "start", "end", "both"] as const;
 export type WordMoveStops = (typeof WORD_MOVE_STOPS)[number];
 
+/** Caret effect defaults widened so settings read back as plain strings, numbers and booleans. */
+const CARET_FX_DEFAULT_SETTINGS: {
+  -readonly [K in CaretFxSettingKey]: (typeof CARET_FX_DEFAULTS)[K] extends string
+    ? string
+    : (typeof CARET_FX_DEFAULTS)[K] extends number
+      ? number
+      : boolean;
+} = CARET_FX_DEFAULTS;
+
 export const EDITOR_EXTRA_DEFAULTS = {
   maxCodeInsightFileSizeMb: 5,
   customSchemes: {} as CustomColorSchemes,
@@ -211,6 +221,7 @@ export const EDITOR_EXTRA_DEFAULTS = {
     blockCaret: false,
     smoothCaretMovement: false,
     caretMovementStyle: "snappy",
+    ...CARET_FX_DEFAULT_SETTINGS,
     lineNumbers: true,
     lineNumberMode: "absolute",
     methodSeparators: false,
@@ -500,6 +511,37 @@ export function validateEditorExtras(raw: unknown): EditorExtras {
     typeof out.lineSpacing === "number" && Number.isFinite(out.lineSpacing) && out.lineSpacing > 0
       ? Math.min(LINE_SPACING_LIMITS.max, Math.max(LINE_SPACING_LIMITS.min, Math.round(out.lineSpacing * 100) / 100))
       : 0;
+  const appearance = out.appearance;
+  for (const key of Object.keys(CARET_FX_RANGES) as Array<keyof typeof CARET_FX_RANGES>) {
+    const [min, max] = CARET_FX_RANGES[key];
+    const rawValue = appearance[key];
+    const value = typeof rawValue === "number" && Number.isFinite(rawValue) ? rawValue : CARET_FX_DEFAULTS[key];
+    let clamped = Math.min(max, Math.max(min, value));
+    if (key === "smoothCaretAfterimage" || key === "smoothCaretTrailChain") clamped = Math.round(clamped);
+    appearance[key] = clamped;
+  }
+  if (appearance.smoothCaretSpringDamping > 0) {
+    appearance.smoothCaretSpringDamping = Math.max(0.05, appearance.smoothCaretSpringDamping);
+  }
+  if (appearance.smoothCaretSpring !== "critical" && appearance.smoothCaretSpring !== "bouncy") {
+    appearance.smoothCaretSpring = CARET_FX_DEFAULTS.smoothCaretSpring;
+  }
+  if (
+    appearance.smoothCaretReducedMotion !== "off" &&
+    appearance.smoothCaretReducedMotion !== "auto" &&
+    appearance.smoothCaretReducedMotion !== "on"
+  ) {
+    appearance.smoothCaretReducedMotion = CARET_FX_DEFAULTS.smoothCaretReducedMotion;
+  }
+  for (const key of [
+    "cursorColor",
+    "cursorColorDark",
+    "cursorColorLight",
+    "smoothCaretGlowColor",
+    "smoothCaretTrailGradientColor",
+  ] as const) {
+    if (typeof appearance[key] !== "string") appearance[key] = CARET_FX_DEFAULTS[key];
+  }
   return out;
 }
 

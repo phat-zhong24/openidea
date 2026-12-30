@@ -12604,6 +12604,72 @@ export type EditorAppearanceSettings = {
 	smoothCaretMovement?: boolean,
 	/**  Smooth caret movement curve: `snappy` | `gliding`. */
 	caretMovementStyle?: string,
+	/**  Winc-style caret animation effect stack (trail, glow, afterimage, etc.). */
+	smoothCaretEffects?: boolean,
+	/**  Caret movement duration in ms. */
+	smoothCaretDuration?: number,
+	/**  Draw a motion trail behind a moving caret. */
+	smoothCaretTrail?: boolean,
+	/**  Trail length multiplier (0–3). */
+	smoothCaretTrailSize?: number,
+	/**  Number of afterimage copies left behind the caret (0–12). */
+	smoothCaretAfterimage?: number,
+	/**  Colour the trail with a gradient. */
+	smoothCaretTrailGradient?: boolean,
+	/**  Gradient colour: `accent` or a `#RRGGBB` value. */
+	smoothCaretTrailGradientColor?: string,
+	/**  Glow strength around the caret (0–2). */
+	smoothCaretGlow?: number,
+	/**  Glow colour (`#RRGGBB`), empty for the caret colour. */
+	smoothCaretGlowColor?: string,
+	/**  Spring curve: `critical` | `bouncy`. */
+	smoothCaretSpring?: string,
+	/**  Spring damping (0 = auto, else 0.05–5). */
+	smoothCaretSpringDamping?: number,
+	/**  Momentum carried between movements (0–2). */
+	smoothCaretMomentum?: number,
+	/**  Taper the trail towards its tail (0–1). */
+	smoothCaretTrailTaper?: number,
+	/**  Highlight the caret while moving (0–1). */
+	smoothCaretHighlight?: number,
+	/**  Soft blink amount (0–1). */
+	smoothCaretSoftBlink?: number,
+	/**  Afterglow intensity when the caret lands (0–2). */
+	smoothCaretAfterglow?: number,
+	/**  Rounded caret caps amount (0–1). */
+	smoothCaretRoundCaps?: number,
+	/**  Adaptive glow amount (0–1). */
+	smoothCaretAdaptiveGlow?: number,
+	/**  Adapt the cursor colour to the background contrast (0–1). */
+	cursorAutoContrast?: number,
+	/**  Trail left by scrolling (0–1). */
+	smoothCaretScrollTrail?: number,
+	/**  Anchor trails at selection edges (0–1). */
+	smoothCaretSelectionAnchors?: number,
+	/**  Number of chained trail ghosts (0–4). */
+	smoothCaretTrailChain?: number,
+	/**  Velocity-based caret stretch (0–1). */
+	smoothCaretStretch?: number,
+	/**  Bright core in the trail (0–1). */
+	smoothCaretTrailCore?: number,
+	/**  Click ripple strength (0–2). */
+	smoothCaretClickRipple?: number,
+	/**  Idle breathing amount (0–1). */
+	smoothCaretIdleBreath?: number,
+	/**  Colour trail by movement speed (0–1). */
+	smoothCaretSpeedTint?: number,
+	/**  Fade selection while the caret moves (0–1). */
+	smoothCaretSelectionFade?: number,
+	/**  Caret colour override (`#RRGGBB`), empty for the theme colour. */
+	cursorColor?: string,
+	/**  Caret colour override in dark themes. */
+	cursorColorDark?: string,
+	/**  Caret colour override in light themes. */
+	cursorColorLight?: string,
+	/**  Reduced-motion handling: `off` | `auto` | `on`. */
+	smoothCaretReducedMotion?: string,
+	/**  Lower effect quality automatically when frames are slow. */
+	smoothCaretAdaptiveQuality?: boolean,
 	lineNumbers?: boolean,
 	/**  Gutter numbering: `absolute` | `relative` | `hybrid` (absolute on the caret line, distances elsewhere). */
 	lineNumberMode?: string,

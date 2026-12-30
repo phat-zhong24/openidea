@@ -107,6 +107,7 @@ import { hangingIndentStyle, hangsWrappedLines, LINE_INSET } from "./lineInset";
 import { codeLensPositions } from "./codeLens";
 import { stickyMove } from "./stickySelection";
 import { wheelZoomStep } from "@/platform/wheelZoom";
+import { caretFxExtension } from "./caretFx/plugin";
 export {
   gutterIconsOn,
   localAppearanceField,
@@ -1173,6 +1174,9 @@ const caretBlinkPause = ViewPlugin.fromClass(
 
 export function caretExtension(prefs: EditorExtras): Extension {
   const a = prefs.appearance;
+  // Winc-style caret effects own the caret layer on their canvas; the CSS glide is only the
+  // fallback used when the overlay steps aside (IME composition, blur).
+  const fx = a.smoothCaretEffects === true;
   const classes = [
     a.blockCaret && "cm-openidea-blockCaret",
     a.smoothCaretBlinking && "cm-openidea-smoothCaretBlink",
@@ -1180,7 +1184,7 @@ export function caretExtension(prefs: EditorExtras): Extension {
   ].filter(Boolean);
   return [
     // Before drawSelection: its measure request must run before the cursor layer redraws.
-    a.smoothCaretMovement ? caretGlide : [],
+    fx ? caretFxExtension(prefs) : a.smoothCaretMovement ? caretGlide : [],
     a.caretBlinking ? caretBlinkPause : [],
     drawSelection({ cursorBlinkRate: a.caretBlinking ? Math.max(100, Math.min(5000, a.caretBlinkPeriod)) * 2 : 0 }),
     selectionMarks,
